@@ -1,0 +1,991 @@
+import html from './ui.html';
+import css from './ui.css';
+import * as maps from './maps.js';
+import { countryAt, loadRegions, loadShapes, regionAt, toLatLngRing, toMap } from './countries.js';
+import { distanceKm, lessons, markDead, pick, points, record, strain, weakness } from './learn.js';
+import { FAMILY, answered, catalogue, dropped, emptyTutor, found, judge, learnt as learntMetas, plan, progress, recall, redo, slipped, taught, upcoming } from './tutor.js';
+import { nearestCity } from './places.js';
+import { listen } from './voice.js';
+import { guessMap } from './guessmap.js';
+import { ENTRY } from './entry.js';
+
+/**
+ * Asks the background page. When the extension has been updated under an open game, the page can no
+ * longer reach it: the tab then loads itself again on the new build instead of hanging.
+ */
+const ask = (type, body) => {
+  const renew = () => { location.replace(ENTRY); setTimeout(() => location.reload(), 500); return new Promise(() => {}); };
+  if (!chrome.runtime?.id) return renew();
+  return chrome.runtime.sendMessage({ type, ...body }).catch((error) => {
+    if (/context invalidated|receiving end/i.test(String(error))) return renew();
+    throw error;
+  });
+};
+const within = (ms, promise, late) => Promise.race([promise, new Promise((done) => setTimeout(() => done(late), ms))]);
+const file = (path) => fetch(chrome.runtime.getURL(path));
+const json = (path) => file(path).then((r) => r.json());
+const MAX_DEAD_IN_A_ROW = 10;
+const INFO = '<svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 11v5M12 8v.5"/></svg>';
+const svg = (paths) => `<svg viewBox="0 0 24 24">${paths}</svg>`;
+const ROAD = '<path d="M8 21L10 3M16 21L14 3M12 6v2M12 11v2M12 16v2"/>';
+const CAMERA = '<path d="M4 8h3l2-2h6l2 2h3v11H4z"/><circle cx="12" cy="13" r="3.5"/>';
+const LETTER = '<path d="M5 19l5-13 5 13M6.8 14.5h6.4M19 9v10"/>';
+const PIN = '<path d="M12 21s-6.5-5.6-6.5-11a6.5 6.5 0 0 1 13 0c0 5.4-6.5 11-6.5 11z"/><circle cx="12" cy="10" r="2.5"/>';
+const GLOBE = '<circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3c3 3.5 3 14.5 0 18M12 3c-3 3.5-3 14.5 0 18"/>';
+const ICON = {
+  architecture: '<path d="M4 11l8-6 8 6v8H4zM10 19v-5h4v5"/>', landscape: '<path d="M3 19l6-10 4 6 2-3 6 7z"/>',
+  vegetation: '<circle cx="12" cy="9" r="5.5"/><path d="M12 21v-6.5"/>', sign: '<path d="M12 21V4M6 5h10l3 3-3 3H6z"/>',
+  pole: '<path d="M12 3v18M7 7h10M8.5 11h7"/>', bollard: '<path d="M9 21V8a3 3 0 0 1 6 0v13M9 12h6"/>',
+  line: ROAD, street: ROAD, guardrail: ROAD, coverage: CAMERA, car: CAMERA, language: LETTER, plate: LETTER,
+  other: '<circle cx="12" cy="12" r="3"/>',
+};
+const EYE = svg('<path d="M2.5 12s3.5-6 9.5-6 9.5 6 9.5 6-3.5 6-9.5 6-9.5-6-9.5-6z"/><circle cx="12" cy="12" r="2.5"/>');
+const WIND = ['N', 'NE', 'E', 'SE', 'S', 'SW', 'W', 'NW'];
+const anyHeading = () => Math.floor(Math.random() * 360);
+const shuffled = (list) => [...list].sort(() => Math.random() - 0.5);
+
+class Stuck extends Error {}
+let app = null;
+
+async function build() {
+  const [data, shapes, regions, cities, saved, mapCss, mapWorker] = await Promise.all([
+    json('data/countries.json'),
+    json('data/map.json').then(loadShapes),
+    json('data/regions.json').then(loadRegions),
+    json('data/cities.json'),
+    ask('load'),
+    file('map.css').then((r) => r.text()),
+    file('map-worker.js').then((r) => r.text()),
+    ...[['Stack Sans Headline', 'Head'], ['Stack Sans Text', 'Text']].map(async ([family, name]) => {
+      const face = new FontFace(family, await (await file(`fonts/${name}.woff2`)).arrayBuffer(), { weight: '200 700' });
+      document.fonts.add(await face.load());
+    }),
+  ]);
+  const page = document.createElement('style');
+  // hidden, not removed: Maps keeps working underneath and comes back when you leave
+  page.textContent = `
+    html[data-sc="on"] body, html[data-sc="on"] body * { visibility: hidden !important; }
+    html[data-sc="on"] canvas[data-sc-view] { visibility: visible !important; }`;
+  const host = document.createElement('street-coach');
+  const shadow = host.attachShadow({ mode: 'open' });
+  shadow.innerHTML = `<style>${css}</style><main class="loading">${html}</main>`;
+  document.documentElement.append(page, host);
+
+  const $ = (s) => shadow.querySelector(s);
+  const state = { ...saved.state, tutor: saved.state.tutor ?? emptyTutor() };
+  const a = { data, shapes, regions, cities, $, main: $('main'), state, prefs: saved.prefs, round: null, on: false, mode: null, deadRun: 0 };
+  a.metas = catalogue(data, saved.prefs);
+  a.metaBy = new Map(a.metas.map((m) => [m.key, m]));
+
+  // the map's worker has to be a same-origin script, so its code is handed over as a blob
+  const worker = URL.createObjectURL(new Blob([mapWorker], { type: 'text/javascript' }));
+  shadow.querySelector('style').append(mapCss);
+  a.map = guessMap($('.map'), worker, (latLng) => {
+    if (!a.round || a.round.over || a.round.kind === 'teach') return;
+    a.round.pin = { latLng, country: countryAt(shapes, ...toMap(latLng)) };
+    $('.submit').disabled = false;
+    $('.submit').textContent = 'Guess';
+  }, () => a.main.classList.toggle('big'));
+  $('.shade').onclick = () => a.main.classList.remove('big');
+  $('.grow').onclick = () => a.main.classList.toggle('big');
+  new ResizeObserver(([slot]) => a.main.style.setProperty('--slot', `${slot.contentRect.height}px`)).observe($('.slot'));
+  maps.watch(() => {
+    if (!a.on) return;
+    // thrown out right after a load: another reload would only loop
+    if (performance.now() < 20_000) return stuck();
+    a.on = false;
+    screen('loading');
+    ask('restart', { resume: { mode: a.mode } });
+  });
+  a.voice = listen(saved.lang, {
+    text: (said) => { $('textarea').value = said; grow($('textarea')); },
+    state: (active) => $('.mic').setAttribute('aria-pressed', active),
+    blocked: () => { $('textarea').placeholder = 'Microphone is blocked. Type instead'; },
+  });
+  maps.control($('.look'));
+  drawRose($('.rose'));
+  $('.look').addEventListener('pointerdown', () => $('.mark').classList.remove('on'));
+  $('.mic').onclick = () => a.voice.toggle($('textarea').value);
+  $('textarea').oninput = (e) => { a.voice.edited(e.target.value); grow(e.target); };
+  $('.submit').onclick = () => run(finish);
+  $('.next').onclick = () => run(next);
+  $('.retry').onclick = () => ask('restart', { resume: { mode: a.mode } });
+  $('.settings').onclick = () => ask('options');
+  $('.leave').onclick = leave;
+  $('.home-button').onclick = home;
+  $('.snap').onclick = () => a.main.classList.add('asking');
+  $('.shut').onclick = () => { $('.ask').hidden = true; };
+  $('.viewing button').onclick = () => $('.cards .card.tap')?.click();
+  frame($('.frame'));
+  $('.tuck').onclick = () => a.main.classList.toggle('tucked');
+  // any point of a clue can be clicked to have the coach explain it
+  $('.cards').addEventListener('click', (e) => {
+    const point = e.target.closest('.points li');
+    if (point) run(() => explainPoint(point));
+  });
+  coachChat($, a);
+  $('.tutor').onclick = () => run(() => start('tutor'));
+  $('.free').onclick = () => run(() => start('free'));
+  const spin = () => {
+    const h = a.on && maps.heading();
+    if (typeof h === 'number') {
+      $('.rose').style.transform = `rotate(${-h}deg)`;
+      $('.read b').textContent = `${Math.round(h) % 360}°`;
+      $('.read span').textContent = WIND[Math.round(h / 45) % 8];
+    }
+    requestAnimationFrame(spin);
+  };
+  spin();
+  return a;
+}
+
+function drawRose(svg) {
+  const add = (tag, attrs, text = '') => {
+    const node = document.createElementNS('http://www.w3.org/2000/svg', tag);
+    for (const [name, value] of Object.entries(attrs)) node.setAttribute(name, value);
+    node.textContent = text;
+    svg.append(node);
+  };
+  for (let d = 0; d < 360; d += 5)
+    add('line', { x1: 0, y1: -56, x2: 0, y2: d % 30 ? -52.5 : -49.5, transform: `rotate(${d})`, class: d % 30 ? '' : 'major' });
+  for (let d = 0; d < 360; d += 30)
+    if (d % 90) add('text', { y: -43, transform: `rotate(${d})`, class: 'small' }, String(d / 10));
+    else add('text', { y: -41, transform: `rotate(${d})`, class: d ? '' : 'north' }, 'NESW'[d / 90]);
+}
+
+function grow(area) {
+  area.style.height = '40px';
+  area.style.height = `${Math.max(40, Math.min(area.scrollHeight, 136))}px`;
+  area.scrollTop = area.scrollHeight;
+}
+
+const screen = (name) => {
+  const kept = ['tucked', 'chatting'].filter((flag) => app.main.classList.contains(flag) && /^(play|teach|done)/.test(name));
+  app.main.className = [name, ...kept].join(' ');
+  // an answer about the last view does not belong to the next one
+  if (!/^(teach|done)/.test(name)) app.$('.ask').hidden = true;
+  app.$('.viewing').hidden = true;
+};
+const loading = (text) => {
+  screen('loading');
+  app.$('.veil p').textContent = text;
+  app.$('.retry').hidden = true;
+};
+function stuck() {
+  screen('loading');
+  app.$('.veil p').textContent = 'Street View is not loading';
+  app.$('.retry').hidden = false;
+}
+/** Runs one step of the game; a Street View that will not load ends in "Try again". */
+const run = (step) => step().catch((error) => {
+  if (!(error instanceof Stuck)) throw error;
+  stuck();
+});
+
+function save(state) {
+  app.state = state;
+  return ask('save', { state });
+}
+const saveTutor = (tutor) => save({ ...app.state, tutor });
+
+// ---------------------------------------------------------------- places and cards
+
+function place(code, lat, lng) {
+  const region = regionAt(app.regions, code, ...toMap([lat, lng]));
+  return { code, country: app.data[code]?.name ?? code, region: region?.code ?? '', regionName: region?.name ?? '', city: nearestCity(app.cities, [lat, lng]) };
+}
+const placeLine = (p) => {
+  const road = maps.roadName();
+  const named = /\p{L}{3}/u.test(road) && ![p.regionName, p.city, p.country].some((part) => part.includes(road));
+  // a road line that already names the city or region says it once
+  const parts = [p.regionName, p.city].filter((part) => part && !(named && road.includes(part.replace(/^near /, ''))));
+  return [...parts, named ? road : ''].filter(Boolean).join(' · ');
+};
+/** The outline of some regions of a country, for the map. */
+const areaOf = (code, regionCodes) =>
+  (app.regions[code] ?? []).filter((r) => regionCodes.includes(r.code)).flatMap((r) => r.rings.map((ring) => [toLatLngRing(ring)]));
+/** The box around a country's mainland, in map units: [west, north, east, south]. */
+function mainland(code) {
+  let best = null;
+  for (const ring of app.shapes.find((c) => c.code === code)?.rings ?? []) {
+    const box = [Infinity, Infinity, -Infinity, -Infinity];
+    for (let i = 0; i < ring.length; i += 2) {
+      box[0] = Math.min(box[0], ring[i]); box[1] = Math.min(box[1], ring[i + 1]);
+      box[2] = Math.max(box[2], ring[i]); box[3] = Math.max(box[3], ring[i + 1]);
+    }
+    if (!best || (box[2] - box[0]) * (box[3] - box[1]) > (best[2] - best[0]) * (best[3] - best[1])) best = box;
+  }
+  return best;
+}
+const boxOf = (code) => {
+  const box = mainland(code);
+  return box && toLatLngRing([box[0], box[3], box[2], box[1]]);
+};
+/** "North-west of the country": where a spot sits, for players who do not know the region names. */
+function partOf(code, lat, lng) {
+  const box = mainland(code);
+  if (!box) return '';
+  const [x, y] = toMap([lat, lng]);
+  const third = (value, low, high) => (value - low) / (high - low || 1);
+  const [fx, fy] = [third(x, box[0], box[2]), third(y, box[1], box[3])];
+  const ns = fy < 0.34 ? 'north' : fy > 0.66 ? 'south' : '';
+  const ew = fx < 0.34 ? 'west' : fx > 0.66 ? 'east' : '';
+  const word = ns && ew ? `${ns}-${ew}` : ns || ew || 'centre';
+  return `${word[0].toUpperCase()}${word.slice(1)}`;
+}
+const whereIn = (code, lat, lng) => {
+  const part = partOf(code, lat, lng);
+  return part && `${part} of the country`;
+};
+const km = (value) => `${value < 10 ? value.toFixed(1) : Math.round(value).toLocaleString('en')} km`;
+
+function el(tag, className, ...children) {
+  const node = document.createElement(tag);
+  node.className = className;
+  node.append(...children.filter(Boolean));
+  return node;
+}
+/** One piece of information, in its own box: what it is, then the fact. `look` turns the view to it. */
+/** Makes a box or a row act as a button, for the mouse and the keyboard. */
+function tap(node, run) {
+  node.classList.add('tap');
+  node.tabIndex = 0;
+  node.setAttribute('role', 'button');
+  node.onclick = (e) => { if (!e.target.closest('a, li')) run(node); };
+  node.onkeydown = (e) => { if (e.key === 'Enter') run(node); };
+  return node;
+}
+/** A clue's text as one point per sentence: each thing to check stands on its own line. */
+function bullets(text) {
+  const parts = text.split(/(?<=[.!?])\s+(?=[A-Z0-9"“(])/).map((part) => part.trim()).filter(Boolean);
+  if (parts.length < 2) return el('p', '', text);
+  return el('ul', 'points', ...parts.map((part) => el('li', '', part.replace(/\.$/, ''))));
+}
+function card({ family, tag, title, text, url, src, look, show, kind = '' }) {
+  const info = url && el('a', 'info');
+  if (info) {
+    Object.assign(info, { href: url, target: '_blank', rel: 'noreferrer', innerHTML: INFO });
+    info.dataset.tip = `Source: ${src}`;
+    info.setAttribute('aria-label', `Source: ${src}`);
+  }
+  const label = el('div', 'tag', el('span', '', tag), info);
+  if (family) label.insertAdjacentHTML('afterbegin', svg(ICON[family] ?? ICON.other));
+  const box = el('div', `card ${kind}`, label, title && el('strong', '', title), bullets(text));
+  // the whole box is the button: it turns the view to the clue
+  if (look || show) {
+    label.insertBefore(el('i', 'eye'), info || null).innerHTML = EYE;
+    tap(box, show ?? (() => { maps.go(app.round.spot, look); mark(look.tight ? look : null); }));
+  }
+  return box;
+}
+/**
+ * Shows another meta in the Street View and on the map, without leaving the lesson card.
+ * Reading that a region looks different teaches little; seeing it is the point.
+ */
+async function peek(meta, row) {
+  const round = app.round;
+  if (row.classList.contains('busy')) return;
+  row.classList.add('busy');
+  let shown = null;
+  for (const seed of alive(meta.seeds)) {
+    if (await open(seed, lookAt(seed, meta.id)).catch(() => null)) { shown = seed; break; }
+    if (app.round !== round) return;
+  }
+  row.classList.remove('busy');
+  if (app.round !== round) return;
+  if (!shown) {
+    // no image of it loads right now: the row stays, marked, and the lesson's own view comes back
+    row.classList.add('gone');
+    row.querySelector('small').textContent = 'No image right now';
+    return app.$('.cards .card.tap')?.click();
+  }
+  const look = lookAt(shown, meta.id);
+  for (const other of app.$('.cards').querySelectorAll('.on')) other.classList.remove('on');
+  row.classList.add('on');
+  row.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+  app.map(onMap(meta, shown));
+  mark(look.tight ? look : null);
+  // said on the view itself, so it is never unclear which clue the image belongs to
+  const at = place(meta.code, shown[1], shown[2]);
+  app.$('.viewing span').textContent = `${app.data[meta.code].clues[meta.id].t.replace(/^[^:]{2,24}: /, '')} · ${at.regionName || at.country}`;
+  app.$('.viewing').hidden = false;
+}
+/** A row that names a meta and where its example is; clicked, it shows the meta and says what it is. */
+function metaRow(meta) {
+  const clue = app.data[meta.code].clues[meta.id];
+  const [, lat, lng] = meta.seeds[0];
+  const at = place(meta.code, lat, lng);
+  const where = [at.regionName, clue.st >= 2 && at.city].filter(Boolean).join(' · ');
+  const row = el('div', '', el('small', '', where), el('span', '', clue.t.replace(/^[^:]{2,24}: /, '')), bullets(clue.s));
+  row.insertAdjacentHTML('afterbegin', svg(ICON[clue.f] ?? ICON.other));
+  return tap(row, () => { if (!row.classList.contains('gone') && !row.classList.contains('on')) peek(meta, row); });
+}
+const list = (title, metas) =>
+  metas.length ? el('div', 'card', el('div', 'tag', el('span', '', title)), el('div', 'rows', ...metas.map(metaRow))) : null;
+/** The same kind of clue in the rest of the country: what to tell this one apart from. */
+function compare(meta, country) {
+  const clues = app.data[meta.code].clues;
+  const others = app.metas.filter((m) => m.code === meta.code && m.key !== meta.key && m.regional && m.family === meta.family)
+    .sort((a, b) => clues[a.id].st - clues[b.id].st).slice(0, 5);
+  return list(`Compare with the rest of ${country}`, others);
+}
+/** What else is true of the region this meta is in. */
+function moreIn(meta, region, regionName) {
+  if (!region) return null;
+  const others = app.metas.filter((m) => m.code === meta.code && m.key !== meta.key && m.family !== meta.family && m.regions.includes(region)).slice(0, 4);
+  return list(`Also in ${regionName}`, others);
+}
+/** The named places of a clue that can be put on the map: towns of that country, found by name. */
+function pins(code, names) {
+  const wanted = new Set(names.map((name) => name.toLowerCase()));
+  const found = [];
+  for (const [name, lat, lng] of app.cities) {
+    if (!wanted.has(name.toLowerCase()) || found.some((f) => f.name === name)) continue;
+    if (countryAt(app.shapes, ...toMap([lat, lng]))?.code === code) found.push({ name, latLng: [lat, lng] });
+  }
+  return found;
+}
+/** What the lesson map shows for a meta on one of its spots: the area, the pin, and the named places. */
+function onMap(meta, spot) {
+  const [, lat, lng] = spot;
+  const at = place(meta.code, lat, lng);
+  const clue = app.data[meta.code].clues[meta.id];
+  const near = at.city.replace(/^near /, '');
+  const labels = pins(meta.code, [...(clue.pl ?? []), near].filter(Boolean));
+  // everywhere the clue is known to be: the regions the guide names, the region of each verified
+  // image of it, and the region of each town it names
+  const regions = new Set([...meta.regions, at.region]);
+  for (const [, seedLat, seedLng] of meta.seeds) regions.add(place(meta.code, seedLat, seedLng).region);
+  for (const { latLng } of labels) regions.add(place(meta.code, ...latLng).region);
+  return { type: 'teach', latLng: [lat, lng], box: boxOf(meta.code), area: areaOf(meta.code, [...regions].filter(Boolean)), labels };
+}
+/**
+ * Where the meta holds, said outright: one place, one part of the country, or all of it. In this
+ * game that is the difference between a clue for the region and a clue for the country.
+ */
+function scopeCard(meta, clue, at) {
+  const named = (app.regions[meta.code] ?? []).filter((r) => meta.regions.includes(r.code)).map((r) => r.name);
+  const names = [...new Set([...named, ...(clue.pl ?? [])])].filter((name, _, all) => !all.some((other) => other !== name && other.includes(name)));
+  const [kind, icon, title] = !meta.regional
+    ? ['wide', GLOBE, `All over ${at.country}`]
+    : names.length
+      ? ['part', PIN, 'Only']
+      : clue.st >= 2
+        ? ['spot', PIN, `Only this one place in ${at.country}`]
+        : ['part', PIN, `Only this part of ${at.country}`];
+  const head = el('div', 'where', el('strong', '', title), ...names.map((name) => el('span', '', name)));
+  head.insertAdjacentHTML('afterbegin', svg(icon));
+  return el('div', `card scope ${kind}`, head);
+}
+/** Rings the clue in the middle of the view when the view is zoomed on one thing. */
+function mark(look) {
+  const ring = app.$('.mark');
+  ring.classList.toggle('on', Boolean(look));
+  if (!look) return;
+  const size = Math.round(innerHeight * 0.4);
+  Object.assign(ring.style, { width: `${size}px`, height: `${size}px`, animation: 'none' });
+  void ring.offsetWidth; // restarts the pulse
+  ring.style.animation = '';
+}
+const clueCard = (code, id, look) => {
+  const clue = app.data[code].clues[id];
+  return card({ family: clue.f, tag: FAMILY[clue.f], title: clue.t, text: clue.s, url: clue.u, src: clue.src, look });
+};
+const versusCards = (code, id, only) =>
+  app.data[code].clues[id].dif
+    .filter(([other]) => app.data[other] && (!only || other === only))
+    .map(([other, how]) => card({ kind: 'versus', tag: `Not ${app.data[other].name}`, text: how }));
+
+function head({ eyebrow = '', title, where = '', score = '' }) {
+  app.$('.eyebrow').textContent = eyebrow;
+  app.$('h1').textContent = title;
+  app.$('.place').textContent = where;
+  app.$('.score').textContent = score;
+}
+const cards = (list) => app.$('.cards').replaceChildren(...list.filter(Boolean));
+function bar(title, dots = []) {
+  app.$('.mode').textContent = title;
+  app.$('.dots').replaceChildren(...dots.map((kind) => el('i', kind)));
+}
+const lookAt = (spot, id) => {
+  const [, heading, pitch, fov] = spot[3].find(([clue]) => clue === id);
+  return { heading, pitch, fov: Math.max(fov, 45), tight: fov <= 45 };
+};
+
+// ---------------------------------------------------------------- Street View
+
+/** Opens a spot. A spot Google has removed is remembered and skipped from then on. */
+async function open(spot, look) {
+  const credit = await maps.go(spot, look);
+  if (credit) {
+    app.deadRun = 0;
+    app.$('.credit').textContent = [credit.date, credit.owner].filter(Boolean).join(' · ');
+    if (!app.state.used.includes(spot[0])) await save({ ...app.state, used: [...app.state.used, spot[0]].slice(-4000) });
+    return credit;
+  }
+  if (spot[3]) await save(markDead(app.state, spot[0]));
+  if (++app.deadRun < MAX_DEAD_IN_A_ROW) return null;
+  // that many misses in a row is a broken page or no network, not removed coverage
+  await save({ ...app.state, dead: app.state.dead.slice(0, -MAX_DEAD_IN_A_ROW) });
+  app.deadRun = 0;
+  throw new Stuck();
+}
+const alive = (spots) => spots.filter((s) => !app.state.dead.includes(s[0]));
+
+function ready(box) {
+  app.map({ type: 'reset', box });
+  app.$('.submit').disabled = true;
+  app.$('.submit').textContent = 'Place your pin';
+  app.$('textarea').value = '';
+  grow(app.$('textarea'));
+  app.voice.edited('');
+}
+
+// ---------------------------------------------------------------- modes
+
+async function enter(resume) {
+  app = await build();
+  app.on = true;
+  maps.start();
+  if (resume?.mode) await run(() => start(resume.mode));
+  else home();
+}
+
+function leave() {
+  app.on = false;
+  app.voice.stop();
+  maps.stop();
+}
+
+function home() {
+  app.mode = null;
+  app.round = null;
+  app.voice.stop();
+  app.$('.next-up').textContent = upcoming(app.state.tutor, app.metas, app.data, app.prefs);
+  // countries already worked on, weakest first; clicking one teaches it again now
+  const rows = progress(app.state.tutor, app.metas)
+    .sort((a, b) => weakness(app.state, b.code) - weakness(app.state, a.code) || a.done / a.total - b.done / b.total);
+  app.$('.done-list').replaceChildren(...rows.map((row) => {
+    const name = app.data[row.code].name;
+    const bar = el('i', '');
+    bar.style.width = `${Math.round((row.done / row.total) * 100)}%`;
+    const weak = weakness(app.state, row.code) >= 3;
+    const label = el('strong', '', name);
+    if (weak) label.dataset.flag = 'weak';
+    const item = el('button', `country ${weak ? 'weak' : ''}`, label, el('div', 'meter', bar), el('span', '', `${row.done}/${row.total}`));
+    item.title = `Go over ${name} again`;
+    item.onclick = () => run(async () => {
+      await saveTutor(redo(app.state.tutor, row.code, `Again: ${name}`, app.metas));
+      return start('tutor');
+    });
+    return item;
+  }));
+  app.$('.yours').hidden = !rows.length;
+  screen('home');
+}
+
+function start(mode) {
+  app.mode = mode;
+  return mode === 'tutor' ? tutorStep() : play();
+}
+
+const next = () => (app.mode === 'tutor' ? (app.round?.kind === 'teach' ? learnt() : tutorStep()) : play());
+
+// ---------------------------------------------------------------- tutor
+
+async function tutorStep() {
+  await saveTutor(plan(app.state.tutor, app.metas, app.data, { ...app.prefs, weak: app.state.weak }));
+  const lesson = app.state.tutor.lesson;
+  if (!lesson) return home();
+  return lesson.phase === 'teach' ? teach(lesson) : test(lesson);
+}
+
+async function learnt() {
+  await saveTutor(taught(app.state.tutor));
+  return tutorStep();
+}
+
+async function skip(meta) {
+  await saveTutor(dropped(app.state.tutor, meta.key, app.metas));
+  return tutorStep();
+}
+
+async function teach(lesson) {
+  const meta = app.metaBy.get(lesson.keys[lesson.at]);
+  loading('Loading the lesson');
+  let spot = null;
+  for (const seed of shuffled(alive(meta?.seeds ?? []))) {
+    if (await open(seed, lookAt(seed, meta.id))) { spot = seed; break; }
+    if (!app.on) return;
+  }
+  if (!spot) return skip(meta ?? { key: lesson.keys[lesson.at] });
+  const [, lat, lng] = spot;
+  const at = place(meta.code, lat, lng);
+  app.round = { kind: 'teach', meta, spot };
+  bar(lesson.title, lesson.keys.map((_, i) => (i <= lesson.at ? 'on' : '')));
+  const clue = app.data[meta.code].clues[meta.id];
+  const look = lookAt(spot, meta.id);
+  const part = partOf(meta.code, lat, lng);
+  const here = async (box) => {
+    // back from another clue's image: the lesson's own image is loaded again, not just turned to
+    if (!(await open(spot, look).catch(() => null))) maps.go(spot, look);
+    app.$('.viewing').hidden = true;
+    app.map(onMap(meta, spot));
+    mark(look.tight ? look : null);
+    for (const other of app.$('.cards').querySelectorAll('.on')) other.classList.remove('on');
+    box.classList.add('on');
+  };
+  head({ eyebrow: [at.country, at.regionName].filter(Boolean).join(' · '), title: clue.t });
+  const main = card({ family: clue.f, tag: 'What to look for', text: clue.s, url: clue.u, src: clue.src, show: here });
+  main.classList.add('on');
+  cards([
+    scopeCard(meta, clue, at),
+    main,
+    ...versusCards(meta.code, meta.id),
+    meta.regional && compare(meta, at.country),
+    moreIn(meta, at.region, at.regionName),
+  ]);
+  app.$('.next').textContent = lesson.at + 1 < lesson.keys.length ? 'Next' : 'Start the test';
+  app.map(onMap(meta, spot));
+  mark(look.tight ? look : null);
+  screen('teach');
+}
+
+/**
+ * An image of this meta that has not been shown: another verified spot, or a point further down
+ * the road from the last one. Only when the road ends is the first spot shown again, turned.
+ */
+async function variation(meta) {
+  const seeds = alive(meta.seeds);
+  for (const spot of shuffled(seeds.filter((s) => !app.state.used.includes(s[0]))))
+    if (await open(spot, { heading: anyHeading(), pitch: 0, fov: 90 })) return { spot, look: lookAt(spot, meta.id) };
+  if (!seeds.length) return null;
+  const [pano, lat, lng, heading] = app.state.tutor.vars[meta.key]?.at(-1) ?? seeds[0];
+  const along = typeof heading === 'number' ? heading : undefined;
+  if (app.prefs.walk !== false && (await open([pano, lat, lng], { heading: along ?? anyHeading(), pitch: 0, fov: 90 }))) {
+    const end = await maps.walk(2 + Math.floor(Math.random() * 2), along);
+    if (end && !app.state.used.includes(end.pano)) {
+      app.$('.credit').textContent = [end.credit.date, end.credit.owner].filter(Boolean).join(' · ');
+      await save({ ...app.state, used: [...app.state.used, end.pano].slice(-4000), tutor: found(app.state.tutor, meta.key, [end.pano, end.lat, end.lng, end.heading]) });
+      return { spot: [end.pano, end.lat, end.lng] };
+    }
+  }
+  const spot = seeds[Math.floor(Math.random() * seeds.length)];
+  return (await open(spot, { heading: anyHeading(), pitch: 0, fov: 90 })) ? { spot, look: lookAt(spot, meta.id) } : null;
+}
+
+async function test(lesson) {
+  const meta = app.metaBy.get(lesson.queue[0]);
+  loading('Finding a new angle');
+  const shown = meta && (await variation(meta));
+  if (!app.on) return;
+  if (!shown) return skip(meta ?? { key: lesson.queue[0] });
+  app.round = { kind: 'test', meta, spot: shown.spot, look: shown.look, pin: null };
+  const done = lesson.keys.length - new Set(lesson.queue).size;
+  bar(lesson.title, lesson.keys.map((_, i) => (i < done ? 'ok' : '')));
+  ready(lesson.kind === 'inside' ? boxOf(meta.code) : null);
+  screen('play');
+}
+
+async function finishTest(round) {
+  const { meta, spot, pin } = round;
+  const truth = place(meta.code, spot[1], spot[2]);
+  const away = distanceKm(pin.latLng, [spot[1], spot[2]]);
+  const guessRegion = regionAt(app.regions, pin.country.code, ...toMap(pin.latLng));
+  const correct = judge(meta, truth, { code: pin.country.code, region: guessRegion?.code ?? '', km: away });
+  const wrongCountry = pin.country.code !== meta.code;
+  await save({ ...strain(app.state, meta.code, correct ? 'right' : wrongCountry ? 'country' : 'region'), tutor: answered(app.state.tutor, meta.key, correct) });
+  head({
+    eyebrow: correct ? 'Correct' : wrongCountry ? `You said ${pin.country.name}` : `Wrong region · you said ${guessRegion?.name ?? 'somewhere else'}`,
+    title: truth.country, where: [whereIn(meta.code, spot[1], spot[2]), placeLine(truth)].filter(Boolean).join(' · '), score: km(away),
+  });
+  cards([
+    clueCard(meta.code, meta.id, round.look),
+    scopeCard(meta, app.data[meta.code].clues[meta.id], truth),
+    ...versusCards(meta.code, meta.id, wrongCountry ? pin.country.code : null),
+    !correct && card({ kind: 'note', tag: 'Again soon', text: 'This one comes back at the end, on a new image.' }),
+  ]);
+  app.$('.next').textContent = 'Next';
+  app.map({ type: 'reveal', guess: pin.latLng, latLng: [spot[1], spot[2]], area: areaOf(meta.code, meta.regions.length ? meta.regions : [truth.region]) });
+  screen(`done ${correct ? 'right' : 'wrong'}`);
+}
+
+// ---------------------------------------------------------------- free play
+
+/**
+ * Four free rounds in ten are not random: they show a meta the tutor has taught, on one of its
+ * verified spots. The shaky and the due ones come first, and weak countries more often.
+ */
+function recallRound() {
+  if (Math.random() >= 0.4) return null;
+  const now = Date.now();
+  const pool = learntMetas(app.state.tutor, app.metas)
+    .map((row) => ({ ...row, spots: alive(row.meta.seeds).filter((s) => s[0] !== app.round?.spot?.[0]) }))
+    .filter((row) => row.spots.length && row.meta.code !== app.state.last);
+  if (!pool.length) return null;
+  const weight = (row) => (row.due <= now ? 3 : 1) * (1 + weakness(app.state, row.meta.code)) / (1 + row.box);
+  let roll = Math.random() * pool.reduce((sum, row) => sum + weight(row), 0);
+  const { meta, spots } = pool.find((row) => (roll -= weight(row)) < 0) ?? pool.at(-1);
+  const unused = spots.filter((s) => !app.state.used.includes(s[0]));
+  const from = unused.length ? unused : spots;
+  return { code: meta.code, meta, spot: from[Math.floor(Math.random() * from.length)] };
+}
+
+async function play() {
+  const talking = app.round?.talking;
+  loading('Finding a spot');
+  for (;;) {
+    const round = recallRound() ?? pick(app.state, app.data);
+    const [, , , [[, clueHeading]]] = round.spot;
+    // start facing away from the clue, so it has to be found
+    const credit = await open(round.spot, { heading: Math.round(clueHeading + 90 + Math.random() * 180) % 360, pitch: 0, fov: 90 });
+    if (!app.on) return;
+    if (!credit) continue;
+    app.round = { kind: 'free', code: round.code, spot: round.spot, meta: round.meta, date: credit.date, pin: null };
+    break;
+  }
+  bar('Free play');
+  ready(null);
+  screen('play free');
+  if (talking) app.voice.start();
+}
+
+/** Metas that hold in the region of the spot. */
+/**
+ * What the guides teach about the area of a spot: clues that name its region, then regional clues
+ * whose own verified spot is in the same region or within 150 km, nearest first.
+ */
+function regionFacts(code, region, skip, at) {
+  const clues = app.data[code].clues;
+  const usable = (id) => clues[id] && !clues[id].g && clues[id].s && !skip.has(id);
+  const named = region ? Object.keys(clues).filter((id) => usable(id) && clues[id].rc.includes(region)) : [];
+  const near = new Map();
+  for (const spot of app.data[code].spots) {
+    const away = distanceKm(at, [spot[1], spot[2]]);
+    if (away > 150 && !(region && spot[4] === region)) continue;
+    for (const [id] of spot[3]) if (usable(id) && clues[id].st >= 1 && clues[id].src !== 'GeoHints' && away < (near.get(id) ?? Infinity)) near.set(id, away);
+  }
+  const ids = [...new Set([...named, ...[...near].sort((a, b) => a[1] - b[1]).map(([id]) => id)])];
+  return ids.map((id) => ({ id, family: clues[id].f, title: clues[id].t, text: clues[id].s, url: clues[id].u, src: clues[id].src }));
+}
+
+async function finishFree(round) {
+  const { $, data } = app;
+  round.talking = app.voice.active();
+  app.voice.stop();
+  const truthAt = [round.spot[1], round.spot[2]];
+  // spots right on a border, or in a territory filed under another country, count for both
+  const rightCountry = [round.code, countryAt(app.shapes, ...toMap(truthAt)).code].includes(round.pin.country.code);
+  const guess = rightCountry ? round.code : round.pin.country.code;
+  const away = distanceKm(round.pin.latLng, truthAt);
+  const truth = place(round.code, ...truthAt);
+  const guessRegion = regionAt(app.regions, round.pin.country.code, ...toMap(round.pin.latLng));
+  const rightRegion = rightCountry && (!truth.region || guessRegion?.code === truth.region || away <= 150);
+  const miss = rightRegion ? 'right' : rightCountry ? 'region' : 'country';
+  // a meta the tutor taught, missed here: back to the start of its reviews, and taught again below
+  const meta = round.meta;
+  const slip = meta && !judge(meta, truth, { code: round.pin.country.code, region: guessRegion?.code ?? '', km: away });
+  const taught = lessons(app.state, data, { code: round.code, guess, spot: round.spot });
+  const inRegion = regionFacts(round.code, truth.region, new Set(taught.here.map((l) => l.id)), truthAt).slice(0, 4);
+  const said = $('textarea').value.trim();
+
+  head({
+    eyebrow: rightRegion ? 'Right region' : rightCountry ? `Right country · you said ${guessRegion?.name ?? 'another region'}` : `You said ${round.pin.country.name}`,
+    title: truth.country, where: placeLine(truth), score: points(away).toLocaleString('en'),
+  });
+  app.map({ type: 'reveal', guess: round.pin.latLng, latLng: truthAt, area: areaOf(round.code, [truth.region]) });
+  screen(`done ${rightRegion ? 'right' : rightCountry ? '' : 'wrong'}`);
+  app.$('.next').textContent = 'Next round';
+
+  const base = { code: round.code, guess, pano: round.spot[0] };
+  // without an answer from the coach, a wrong guess counts the clue in view as missed
+  const main = taught.here[0] ?? taught.about[0];
+  let tutor = app.state.tutor;
+  if (slip) tutor = slipped(tutor, meta.key);
+  if (miss === 'country') tutor = recall(tutor, round.code);
+  const before = { ...strain(app.state, round.code, miss), tutor };
+  await save(record(before, { ...base, missed: !rightCountry && main ? [main] : [] }));
+  const fact = (l, why, look) => card({ family: l.family, tag: FAMILY[l.family] ?? 'Clue', title: l.title, text: why ?? l.text, url: l.url, src: l.src ?? 'Plonk It', look });
+  const regionCards = (list) => list.map((l) => card({ family: l.family, tag: truth.regionName ? `In or near ${truth.regionName}` : 'Near here', title: l.title, text: l.text, url: l.url, src: l.src }));
+  // three boxes at most, so the panel never needs scrolling
+  const guessName = round.pin.country.name;
+  // told apart: what the guides say separates the two countries, from either side
+  const apart = rightCountry ? [] : [
+    ...Object.values(data[round.code].clues).flatMap((c) => c.dif.filter(([other]) => other === guess).map(([, how]) => `${truth.country}: ${how}`)),
+    ...Object.values(data[guess]?.clues ?? {}).flatMap((c) => c.dif.filter(([other]) => other === round.code).map(([, how]) => `${guessName}: ${how}`)),
+  ].slice(0, 3);
+  const first = [
+    slip && card({ family: meta.family, tag: 'You learnt this one', title: data[meta.code].clues[meta.id].t, text: data[meta.code].clues[meta.id].s, look: lookAt(round.spot, meta.id) }),
+    slip && card({ kind: 'note', tag: 'Back in your reviews', text: 'It returns in the tutor sooner, on a new image.' }),
+    apart.length && el('div', 'card versus', el('div', 'tag', el('span', '', `${truth.country} or ${guessName}`)), ...apart.map((line) => el('p', '', line))),
+  ].filter(Boolean);
+  const offline = (problem) => {
+    const facts = [
+      ...regionCards(inRegion.slice(0, 2)),
+      ...[...taught.here.slice(0, 1), ...taught.about].slice(0, 2).map((l) => fact(l, null, l.look)),
+      taught.contrast[0] && card({ kind: 'versus', tag: `${round.pin.country.name} would have`, text: taught.contrast[0].text }),
+    ].filter(Boolean).slice(0, Math.max(1, 3 - first.length));
+    cards([
+      ...first,
+      problem && card({ kind: 'note', tag: 'Coach', text: problem }),
+      ...facts,
+      !facts.length && card({ kind: 'note', tag: truth.regionName || truth.country, text: 'The guides have no clue for this area yet.' }),
+    ]);
+  };
+
+  // the facts are on screen at once; the coach's answer replaces them when, and if, it comes
+  offline();
+  const { hasKey } = await ask('load');
+  if (!hasKey) return;
+  $('.cards').prepend(el('div', 'wait'));
+  const answer = await within(30_000, ask('coach', {
+    lessons: taught, region: inRegion,
+    round: { truth: [truth.country, truth.regionName].filter(Boolean).join(', '), guess: [round.pin.country.name, guessRegion?.name].filter(Boolean).join(', '), km: away, said, date: round.date },
+  }).catch((error) => ({ error: String(error.message ?? error) })), { error: 'The coach took too long' });
+  if (app.round !== round) return;
+  const byId = new Map([...taught.here, ...taught.about, ...inRegion].map((l) => [l.id, l]));
+  const missed = (answer.reply?.missed ?? []).filter((m) => byId.has(m.id)).slice(0, 3);
+  if (!answer.reply || (!missed.length && !answer.reply.thinking)) return offline(answer.error ?? 'The coach did not answer');
+  await save(record(before, {
+    ...base,
+    missed: missed.map((m) => byId.get(m.id)),
+    seen: (answer.reply.noticed ?? []).filter((id) => byId.has(id)).map((id) => byId.get(id)),
+  }));
+  cards([
+    said && answer.reply.thinking && card({ tag: 'Your thinking', text: answer.reply.thinking }),
+    ...first,
+    ...missed.map((m) => fact(byId.get(m.id), m.why, byId.get(m.id).look)),
+    answer.reply.remember && card({ kind: 'note', tag: 'Remember', text: answer.reply.remember }),
+    // what the guides say about this region stays, whatever the coach chose to talk about
+    ...regionCards(inRegion.filter((l) => !missed.some((m) => m.id === l.id)).slice(0, 2)),
+  ]);
+}
+
+async function finish() {
+  const round = app.round;
+  if (!round?.pin || round.over) return;
+  round.over = true;
+  return round.kind === 'test' ? finishTest(round) : finishFree(round);
+}
+
+// ---------------------------------------------------------------- ask about the view
+
+/** The crop of the Street View under a box on screen, read back by the script inside Maps' page. */
+function snapshot(rect) {
+  return new Promise((done) => {
+    addEventListener('sc-snapped', () => done(document.documentElement.dataset.scSnap ?? ''), { once: true });
+    document.documentElement.dataset.scSnapRect = rect.join(',');
+    dispatchEvent(new Event('sc-snap'));
+  });
+}
+
+/** Drag a box over the view; the coach then says what is inside it and whether it is a clue. */
+function frame(layer) {
+  const box = layer.querySelector('i');
+  let from = null;
+  const rectOf = (e) => [Math.min(from[0], e.clientX), Math.min(from[1], e.clientY), Math.abs(e.clientX - from[0]), Math.abs(e.clientY - from[1])];
+  const stop = () => { from = null; box.style.display = 'none'; app.main.classList.remove('asking'); };
+  layer.onpointerdown = (e) => { from = [e.clientX, e.clientY]; layer.setPointerCapture(e.pointerId); };
+  layer.onpointermove = (e) => {
+    if (!from) return;
+    const [x, y, w, h] = rectOf(e);
+    Object.assign(box.style, { display: 'block', left: `${x}px`, top: `${y}px`, width: `${w}px`, height: `${h}px` });
+  };
+  layer.onpointerup = (e) => {
+    if (!from) return;
+    const rect = rectOf(e);
+    stop();
+    if (rect[2] > 16 && rect[3] > 16) run(() => explain(rect));
+  };
+  layer.onpointercancel = stop;
+}
+
+async function explain(rect) {
+  const { $ } = app;
+  const image = await snapshot(rect);
+  const ask$ = $('.ask');
+  const set = (what, why, use = '') => {
+    ask$.querySelector('strong').textContent = what;
+    ask$.querySelector('p').textContent = why;
+    const tag = ask$.querySelector('.use');
+    tag.className = `use ${use}`;
+    tag.textContent = ({ strong: 'Strong clue', some: 'Some help', none: 'Not a clue' })[use] ?? '';
+  };
+  ask$.hidden = false;
+  if (!image) return set('Could not read that part', 'Try again with a slightly larger box.');
+  ask$.querySelector('img').src = image;
+  ask$.classList.add('busy');
+  set('', '');
+  // where the round is, and what the guides already say there, so the answer can be checked against them
+  const round = app.round;
+  const code = round?.meta?.code ?? round?.code;
+  const known = round && (round.kind === 'teach' || round.over) && code && round.spot;
+  const at = known ? place(code, round.spot[1], round.spot[2]) : null;
+  const facts = known
+    ? Object.values(app.data[code].clues).filter((c) => !c.g && c.s && ['sign', 'language', 'pole', 'bollard', 'plate', 'other', 'architecture'].includes(c.f)).slice(0, 30).map((c) => `${c.t}: ${c.s}`)
+    : [];
+  const answer = await within(35_000, ask('look', { image, place: at && [at.country, at.regionName, at.city].filter(Boolean).join(', '), facts }), { error: 'The coach took too long' });
+  ask$.classList.remove('busy');
+  if (!answer?.reply) return set('No answer', answer?.error ?? 'The coach did not answer.');
+  set(answer.reply.what, answer.reply.why, answer.reply.use);
+}
+
+// ---------------------------------------------------------------- the coach, asked directly
+
+/** The left box, used for an answer without a picture. */
+function answerBox(what, why, busy = false) {
+  const box = app.$('.ask');
+  box.querySelector('img').removeAttribute('src');
+  const tag = box.querySelector('.use');
+  tag.className = 'use';
+  tag.textContent = '';
+  box.querySelector('strong').textContent = what;
+  box.querySelector('p').textContent = why;
+  box.classList.toggle('busy', busy);
+  box.hidden = false;
+}
+
+/** What is known about the round, without giving a live round away. */
+function roundNotes() {
+  const round = app.round;
+  const code = round?.meta?.code ?? round?.code;
+  const known = round && (round.kind === 'teach' || round.over) && code && round.spot;
+  if (!known) return { known: false, round: round ? 'A round is being played right now. The player has not guessed yet.' : 'No round is open.', facts: [], looks: new Map() };
+  const at = place(code, round.spot[1], round.spot[2]);
+  const clues = app.data[code].clues;
+  const looks = new Map();
+  for (const [id, heading, pitch, fov] of round.spot[3] ?? []) if (clues[id] && !clues[id].g) looks.set(id, { heading, pitch, fov: Math.max(fov, 45), tight: fov <= 45 });
+  const facts = [
+    ...[...looks.keys()].map((id) => `[${id}] VIEW ${clues[id].t}: ${clues[id].s}`),
+    // the clues nearest the one on screen first: same kind, then regional, then the rest
+    ...Object.entries(clues).filter(([id, c]) => !looks.has(id) && !c.g && c.s)
+      .sort(([, a], [, b]) => (b.f === round.meta?.family) - (a.f === round.meta?.family) || (b.st > 0) - (a.st > 0))
+      .slice(0, 40).map(([, c]) => `- ${c.t}: ${c.s}`),
+  ];
+  const lesson = round.kind === 'teach' ? ' The player is studying a lesson card about it.' : ' The round is over and the answer is shown.';
+  return { known: true, round: `${[at.country, at.regionName, at.city].filter(Boolean).join(', ')}.${lesson}`, facts, looks, at };
+}
+
+async function explainPoint(node) {
+  const text = node.textContent;
+  const holder = node.closest('.card, .rows > div');
+  const title = holder?.querySelector(':scope > span, :scope > strong')?.textContent || app.$('h1').textContent;
+  const notes = roundNotes();
+  answerBox('', '', true);
+  const answer = await within(35_000, ask('point', { text, clue: `${title}. ${[...node.parentElement.children].map((li) => li.textContent).join('. ')}`, place: notes.known ? notes.round : '' }), { error: 'The coach took too long' });
+  if (!answer?.reply) return answerBox('No answer', answer?.error ?? 'The coach did not answer.');
+  answerBox(answer.reply.what, answer.reply.why);
+}
+
+/** The chat under the top bar: opened with the small arrow, folded with the one at its foot. */
+function coachChat($, a) {
+  const box = $('.chat');
+  const log = $('.log');
+  const input = $('.question');
+  const messages = [];
+  const open = (on) => {
+    if (on === !box.hidden && !box.classList.contains('closing')) return;
+    app.main.classList.toggle('chatting', on);
+    if (on) { box.classList.remove('closing'); box.hidden = false; input.focus(); return; }
+    box.classList.add('closing');
+    box.addEventListener('animationend', () => { if (box.classList.contains('closing')) { box.hidden = true; box.classList.remove('closing'); } }, { once: true });
+  };
+  $('.chat-open').onclick = () => open(box.hidden || box.classList.contains('closing'));
+  $('.fold').onclick = () => open(false);
+  const say = (kind, ...children) => {
+    log.querySelector('.empty')?.remove();
+    const bubble = el('div', `said ${kind}`, ...children);
+    log.append(bubble);
+    log.scrollTop = log.scrollHeight;
+    return bubble;
+  };
+  const send = async () => {
+    const text = input.value.trim();
+    if (!text || $('.send').disabled) return;
+    input.value = '';
+    input.style.height = '';
+    messages.push({ me: true, text });
+    say('me', text);
+    $('.send').disabled = true;
+    const waiting = say('coach wait', el('i'), el('i'), el('i'));
+    const notes = roundNotes();
+    const round = app.round;
+    const answer = await within(40_000, ask('chat', { messages, round: notes.round, facts: notes.facts }), { error: 'The coach took too long' });
+    waiting.remove();
+    $('.send').disabled = false;
+    const reply = answer?.reply?.text ?? answer?.error ?? 'The coach did not answer.';
+    if (answer?.reply) messages.push({ me: false, text: reply });
+    else messages.pop();
+    // a clue the answer is about, when it is in this view, gets a button that turns the view to it
+    const turns = (answer?.reply?.look ?? []).filter((id) => notes.looks.has(id)).slice(0, 3).map((id) => {
+      const button = el('button', 'turn', app.data[round.meta?.code ?? round.code].clues[id].t.replace(/^[^:]{2,24}: /, ''));
+      button.insertAdjacentHTML('afterbegin', EYE);
+      button.onclick = () => { if (app.round === round) { const look = notes.looks.get(id); maps.go(round.spot, look); mark(look.tight ? look : null); } };
+      return button;
+    });
+    say('coach', el('span', '', reply), ...turns);
+  };
+  $('.send').onclick = send;
+  input.oninput = () => { input.style.height = ''; input.style.height = `${Math.min(96, input.scrollHeight)}px`; };
+  a.sendChat = send;
+  // the size is dragged from the corner
+  const grip = $('.grip');
+  grip.onpointerdown = (e) => {
+    const from = { x: e.clientX, y: e.clientY, w: box.offsetWidth, h: box.offsetHeight };
+    grip.setPointerCapture(e.pointerId);
+    box.classList.add('sizing');
+    grip.onpointermove = (move) => {
+      box.style.width = `${Math.max(300, Math.min(640, from.w + move.clientX - from.x))}px`;
+      box.style.height = `${Math.max(220, Math.min(innerHeight - 260, from.h + move.clientY - from.y))}px`;
+    };
+    grip.onpointerup = grip.onpointercancel = () => { grip.onpointermove = null; box.classList.remove('sizing'); };
+  };
+}
+
+// ---------------------------------------------------------------- keys
+
+function shortcut(code) {
+  const at = app.main.className.split(' ')[0];
+  if (code === 'Escape' && app.main.classList.contains('asking')) return app.main.classList.remove('asking');
+  if (code === 'Escape' && !app.$('.ask').hidden) { app.$('.ask').hidden = true; return; }
+  if (code === 'Escape' && app.main.classList.contains('big')) return app.main.classList.remove('big');
+  if (code === 'Escape') return at === 'home' ? leave() : home();
+  if (at === 'home') return code === 'Digit1' ? run(() => start('tutor')) : code === 'Digit2' ? run(() => start('free')) : null;
+  if (code === 'Space') return run(at === 'play' ? finish : next);
+  if (code === 'KeyM' && app.main.className === 'play free') app.$('.mic').click();
+}
+
+addEventListener('keydown', (e) => {
+  if (!app?.on) return;
+  // Maps moves with the arrow keys; keep every key away from it
+  e.stopImmediatePropagation();
+  const target = e.composedPath()[0];
+  if (target.classList?.contains('question')) {
+    if (e.key === 'Escape') target.blur();
+    if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); app.sendChat(); }
+    return;
+  }
+  if (target.tagName === 'TEXTAREA') {
+    if (e.key === 'Escape') target.blur();
+    if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); target.blur(); }
+    return;
+  }
+  if (e.ctrlKey || e.metaKey || e.altKey || e.repeat || app.main.className === 'loading') return;
+  if (e.code === 'Space') e.preventDefault();
+  shortcut(e.code);
+}, true);
+
+const toggle = () => (app?.on ? leave() : ask('restart', {}));
+chrome.runtime.onMessage.addListener((message, _sender, reply) => {
+  if (message.type !== 'toggle') return;
+  toggle();
+  reply(true);
+});
+if (maps.isSession()) {
+  ask('resume').then(async (resume) => {
+    // the extension is restarting on a newer build: load this same tab again, on the new one
+    if (resume?.update) return setTimeout(() => { location.replace(ENTRY); setTimeout(() => location.reload(), 500); }, 1500);
+    await maps.streetViewReady();
+    enter(resume);
+  });
+}
