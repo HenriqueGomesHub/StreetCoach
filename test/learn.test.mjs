@@ -4,7 +4,7 @@ import { readFileSync } from 'node:fs';
 import { emptyState, lessons, pick, points, record } from '../src/learn.js';
 import { countryAt, loadShapes, toMap } from '../src/countries.js';
 
-const data = JSON.parse(readFileSync(new URL('../dist/data/countries.json', import.meta.url)));
+const data = JSON.parse(readFileSync(new URL('../data/countries.json', import.meta.url)));
 const spot = (c) => data[c].spots[0];
 const miss = (s, code, guess, missed) => record(s, { code, guess, pano: spot(code)[0], missed }, 0);
 
@@ -62,7 +62,7 @@ test('every spot can teach something', () => {
 });
 
 test('the guess map puts real spots in their own country', () => {
-  const shapes = loadShapes(JSON.parse(readFileSync(new URL('../dist/data/map.json', import.meta.url))));
+  const shapes = loadShapes(JSON.parse(readFileSync(new URL('../data/map.json', import.meta.url))));
   const wrong = {};
   let n = 0;
   for (const [code, c] of Object.entries(data))

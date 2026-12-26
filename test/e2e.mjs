@@ -1,7 +1,7 @@
 import { chromium } from 'playwright-core';
 import { readFileSync, rmSync } from 'node:fs';
 import assert from 'node:assert/strict';
-const dist = new URL('../dist', import.meta.url).pathname;
+const dist = new URL('..', import.meta.url).pathname;
 const exe = process.env.CHROME;
 const run = async (size, fn) => {
   rmSync('/tmp/prof', { recursive: true, force: true });

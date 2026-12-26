@@ -723,7 +723,7 @@
     };
   }
 
-  // node_modules/maplibre-gl/dist/maplibre-gl.mjs
+  // ../ext/node_modules/maplibre-gl/dist/maplibre-gl.mjs
   var import_meta = {};
   var e = Object.create;
   var t = Object.defineProperty;

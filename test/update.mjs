@@ -2,7 +2,7 @@ import { chromium } from 'playwright-core';
 import { cpSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import assert from 'node:assert/strict';
 const dist = '/tmp/ext-copy';
-rmSync(dist, { recursive: true, force: true }); cpSync(new URL('../dist', import.meta.url).pathname, dist, { recursive: true });
+rmSync(dist, { recursive: true, force: true }); cpSync(new URL('..', import.meta.url).pathname, dist, { recursive: true });
 rmSync('/tmp/prof2', { recursive: true, force: true });
 const ctx = await chromium.launchPersistentContext('/tmp/prof2', { executablePath: process.env.CHROME, headless: false, args: ['--headless=new', '--no-sandbox', `--disable-extensions-except=${dist}`, `--load-extension=${dist}`] });
 await ctx.route('https://www.google.com/**', (r) => r.fulfill({ contentType: 'text/html', body: '<title>x</title>' }));

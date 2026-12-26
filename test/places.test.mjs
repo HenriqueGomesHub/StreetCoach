@@ -4,7 +4,7 @@ import { readFileSync } from 'node:fs';
 import { nearestCity } from '../src/places.js';
 import { loadRegions, regionAt, toMap } from '../src/countries.js';
 
-const read = (f) => JSON.parse(readFileSync(new URL(`../dist/data/${f}`, import.meta.url)));
+const read = (f) => JSON.parse(readFileSync(new URL(`../data/${f}`, import.meta.url)));
 const cities = read('cities.json');
 const regions = loadRegions(read('regions.json'));
 const region = (code, lat, lng) => regionAt(regions, code, ...toMap([lat, lng]))?.name;

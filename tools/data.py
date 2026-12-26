@@ -1,7 +1,7 @@
 import json,glob,re,collections,unicodedata
 REG=collections.defaultdict(dict)
 def norm(x): return re.sub(r'[^a-z0-9]+',' ',unicodedata.normalize('NFKD',x).encode('ascii','ignore').decode().lower()).strip()
-for c,k,n,_ in json.load(open('dist/data/regions.json')): REG[c][norm(n)]=k
+for c,k,n,_ in json.load(open('data/regions.json')): REG[c][norm(n)]=k
 for f in glob.glob('/home/claude/henriquegomeshub/metabook-app/content/maps/*.json'):
     m=json.load(open(f))
     for st in m['states']: REG[m['country']].setdefault(norm(st['name']),st['code'])
@@ -40,5 +40,5 @@ for c in pool:
     extra={k:f[k] for k in('drivingSide','languages','tld','callingCode') if f.get(k)}
     out[code]=dict(name=c['name'],cont=c['continent'],notes=notes,clues=clues,spots=list(spots.values()),**extra)
     nspots+=len(spots)
-json.dump(out,open('dist/data/countries.json','w'),ensure_ascii=False,separators=(',',':'))
+json.dump(out,open('data/countries.json','w'),ensure_ascii=False,separators=(',',':'))
 print(len(out),nspots,'no notes',[k for k,v in out.items() if not v['notes']],'no drive',sum('drivingSide' not in v for v in out.values()),'spots only generic',sum(all(v['clues'][x[0]]['g'] for x in s[3]) for v in out.values() for s in v['spots']))

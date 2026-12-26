@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { answered, catalogue, emptyTutor, judge, plan, taught, dropped } from '../src/tutor.js';
 
-const data = JSON.parse(readFileSync(new URL('../dist/data/countries.json', import.meta.url)));
+const data = JSON.parse(readFileSync(new URL('../data/countries.json', import.meta.url)));
 const metas = catalogue(data);
 const DAY = 86_400_000;
 

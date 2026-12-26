@@ -15,7 +15,7 @@ WORD = r"[A-ZÀ-ÖØ-Þ][\w'’\-]+"
 NAME = re.compile(rf"(?:{WORD})(?:\s+(?:(?:of|de|del|da|do|du|la|le|el|al|the|and)\s+)?{WORD})*|\b[A-Z]{{1,3}}-?\d{{1,4}}\b")
 import collections
 def clean(s): return re.sub(r'\s+', ' ', re.sub(r'\[([^\]]*)\]\([^)]*\)', r'\1', re.sub(r'[*_`]+', '', s or ''))).strip()
-data = json.load(open('dist/data/countries.json'))
+data = json.load(open('data/countries.json'))
 docs = [d for d in (json.load(open(p)) for p in glob.glob(f'{SRC}/content/clues/*.json')) if isinstance(d, dict) and 'country' in d]
 # a word the guides also write in lower case is an ordinary word, not a place
 LOWER = collections.Counter(w for d in docs for k in d['clues'] for t in k['text'] for w in re.findall(r"\b[a-z][\w'’\-]+", clean(t)))
@@ -45,5 +45,5 @@ for doc in docs:
             if re.search(r'XXX|YYY|ZZZ', name) or name.lower() in clue['t'].lower(): continue
             if name not in names: names.append(name)
         if names: clue['pl'] = names[:4]; count += 1
-json.dump(data, open('dist/data/countries.json', 'w'), ensure_ascii=False, separators=(',', ':'))
+json.dump(data, open('data/countries.json', 'w'), ensure_ascii=False, separators=(',', ':'))
 print(count)

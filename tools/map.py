@@ -38,4 +38,4 @@ for f in json.load(open('/tmp/out.json'))['features']:
     pts+=sum(map(len,rings))//2
     c=f['properties']['c'];res.append([c,pool.get(c,f['properties']['n']),round(cx),round(cy),max(1,round(math.sqrt(abs(a)/2))),rings])
 print(len(res),'countries',pts,'pts; missing',set(pool)-{r[0] for r in res})
-json.dump([[r[0],r[1],r[5]] for r in res],open('dist/data/map.json','w'),ensure_ascii=False,separators=(',',':'))
+json.dump([[r[0],r[1],r[5]] for r in res],open('data/map.json','w'),ensure_ascii=False,separators=(',',':'))

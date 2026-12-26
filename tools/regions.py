@@ -28,5 +28,5 @@ for f in json.load(open('/tmp/a1o.json'))['features']:
     rings=[e for e in (enc(p[0]) for p in P) if len(e)>=6]
     if not rings: continue
     pts+=sum(map(len,rings))//2;p=f['properties'];res.append([p['c'],p['k'],p['n'],rings])
-json.dump(res,open('dist/data/regions.json','w'),ensure_ascii=False,separators=(',',':'))
+json.dump(res,open('data/regions.json','w'),ensure_ascii=False,separators=(',',':'))
 import collections;print(len(res),'regions',pts,'pts',len({r[0] for r in res}),'countries; none:',sorted(pool-{r[0] for r in res}))

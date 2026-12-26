@@ -2,9 +2,9 @@
 import { readFileSync, writeFileSync } from 'node:fs';
 import { countryAt, loadShapes, regionAt, loadRegions, toMap } from '../src/countries.js';
 const read = (f) => JSON.parse(readFileSync(f));
-const countries = loadShapes(read('dist/data/map.json'));
-const regions = loadRegions(read('dist/data/regions.json'));
-const data = read('dist/data/countries.json');
+const countries = loadShapes(read('data/map.json'));
+const regions = loadRegions(read('data/regions.json'));
+const data = read('data/countries.json');
 let dropped = 0, tagged = 0, total = 0;
 for (const [code, c] of Object.entries(data)) {
   const own = countries.find((k) => k.code === code);
@@ -23,5 +23,5 @@ for (const [code, c] of Object.entries(data)) {
   const used = new Set(c.spots.flatMap((s) => s[3].map(([id]) => id)));
   for (const [id, k] of Object.entries(c.clues)) if (k.g && !used.has(id)) delete c.clues[id];
 }
-writeFileSync('dist/data/countries.json', JSON.stringify(data));
+writeFileSync('data/countries.json', JSON.stringify(data));
 console.log('dropped', dropped, 'spots', total, 'with region', tagged);
