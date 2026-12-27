@@ -246,6 +246,33 @@ export function learnt(tutor, metas) {
   return metas.filter((m) => tutor.metas[m.key]).map((m) => ({ meta: m, box: tutor.metas[m.key].box, due: tutor.metas[m.key].due }));
 }
 
+/**
+ * The player picks the country to study, or hands the choice back to the app with no code.
+ * A lesson of another country is set aside without counting, and the first lesson of the chosen
+ * country is ready at once, ahead of any review that is due.
+ */
+export function choose(tutor, code, metas, data, prefs = {}, rnd = Math.random) {
+  const next = structuredClone(tutor);
+  next.focus = code || null;
+  if (!code) return next;
+  delete next.paused;
+  if (next.lesson?.code !== code || next.lesson.redo) next.lesson = null;
+  next.lesson ??= newLesson(next, metas, data, prefs, rnd);
+  return next;
+}
+
+/** Every country that can be studied, with how much of it is learnt. */
+export function atlas(tutor, metas) {
+  const by = {};
+  for (const m of metas) {
+    if (!m.regional) continue;
+    const row = (by[m.code] ??= { code: m.code, done: 0, total: 0 });
+    row.total += 1;
+    if (tutor.metas[m.key]) row.done += 1;
+  }
+  return Object.values(by);
+}
+
 /** Per country: how many of its regional metas are learnt, for the mode screen. */
 export function progress(tutor, metas) {
   const by = {};

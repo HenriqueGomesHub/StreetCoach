@@ -124,3 +124,16 @@ test('a learnt meta missed in free play is due at once, and a missed country rec
   for (let i = 0; i < count; i++) after = answered(after, after.lesson.queue[0], true, 0);
   assert.deepEqual(after.lesson, mid.lesson, 'the lesson that was in progress carries on');
 });
+
+test('a chosen country is taught next, ahead of the app\'s own order, until the app is handed the choice back', async () => {
+  const { choose, atlas } = await import('../src/tutor.js');
+  const only = { kinds: { inside: 1, versus: 0, language: 0, family: 0 } };
+  let t = plan(emptyTutor(), metas, data, only, Math.random, 0);
+  const other = atlas(t, metas).find((row) => row.code !== t.lesson.code && row.total >= 10).code;
+  t = choose(t, other, metas, data, only);
+  assert.equal(t.focus, other);
+  assert.ok(t.lesson.keys.length === 5 && t.lesson.keys.every((k) => k.startsWith(`${other}:`)));
+  t = runLesson(t, 0).t;
+  assert.equal(plan(t, metas, data, only, Math.random, 0).lesson.code, other, 'it stays in the chosen country');
+  assert.equal(choose(t, null, metas, data, only).focus, null);
+});

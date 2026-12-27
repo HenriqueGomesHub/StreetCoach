@@ -3,7 +3,7 @@ import css from './ui.css';
 import * as maps from './maps.js';
 import { countryAt, loadRegions, loadShapes, regionAt, toLatLngRing, toMap } from './countries.js';
 import { distanceKm, lessons, markDead, pick, points, record, strain, weakness } from './learn.js';
-import { FAMILY, answered, catalogue, dropped, emptyTutor, found, judge, learnt as learntMetas, plan, progress, recall, redo, slipped, taught, upcoming } from './tutor.js';
+import { FAMILY, answered, catalogue, dropped, emptyTutor, found, judge, atlas, choose, learnt as learntMetas, plan, progress, recall, redo, slipped, taught, upcoming } from './tutor.js';
 import { nearestCity } from './places.js';
 import { listen } from './voice.js';
 import { guessMap } from './guessmap.js';
@@ -113,6 +113,8 @@ async function build() {
   $('.settings').onclick = () => ask('options');
   $('.leave').onclick = leave;
   $('.home-button').onclick = home;
+  $('.change').onclick = () => pickCountry($('.picker').hidden);
+  $('.close-picker').onclick = () => pickCountry(false);
   $('.snap').onclick = () => a.main.classList.add('asking');
   $('.shut').onclick = () => { $('.ask').hidden = true; };
   $('.viewing button').onclick = () => $('.cards .card.tap')?.click();
@@ -462,6 +464,10 @@ function home() {
   app.round = null;
   app.voice.stop();
   app.$('.next-up').textContent = upcoming(app.state.tutor, app.metas, app.data, app.prefs);
+  // the country in hand, and the list to pick another from
+  const studying = app.state.tutor.focus;
+  app.$('.now').textContent = studying ? app.data[studying].name : 'The app chooses';
+  pickCountry(false);
   // countries already worked on, weakest first; clicking one teaches it again now
   const rows = progress(app.state.tutor, app.metas)
     .sort((a, b) => weakness(app.state, b.code) - weakness(app.state, a.code) || a.done / a.total - b.done / b.total);
@@ -482,6 +488,42 @@ function home() {
   }));
   app.$('.yours').hidden = !rows.length;
   screen('home');
+}
+
+/** Opens or closes the list of every country, to choose what the tutor teaches next. */
+function pickCountry(open) {
+  const { $ } = app;
+  $('.picker').hidden = !open;
+  app.main.classList.toggle('picking', open);
+  if (!open) return;
+  const tutor = app.state.tutor;
+  const all = atlas(tutor, app.metas).map((row) => ({ ...row, name: app.data[row.code].name })).sort((a, b) => a.name.localeCompare(b.name));
+  const go = (code) => run(async () => {
+    const row = all.find((r) => r.code === code);
+    // a country learnt to the end is gone over again; any other starts its next lesson
+    const chosen = code && row.done === row.total
+      ? { ...redo(tutor, code, `Again: ${row.name}`, app.metas), focus: code }
+      : choose(tutor, code, app.metas, app.data, { ...app.prefs, weak: app.state.weak });
+    await saveTutor(chosen);
+    return code ? start('tutor') : home();
+  });
+  const draw = (query) => {
+    const wanted = query.trim().toLowerCase();
+    const rows = all.filter((row) => row.name.toLowerCase().includes(wanted)).map((row) => {
+      const bar = el('i', '');
+      bar.style.width = `${Math.round((row.done / row.total) * 100)}%`;
+      const item = el('button', `country ${row.code === tutor.focus ? 'current' : ''}`, el('strong', '', row.name), el('div', 'meter', bar), el('span', '', `${row.done}/${row.total}`));
+      item.onclick = () => go(row.code);
+      return item;
+    });
+    const auto = el('button', 'country auto', el('strong', '', 'Let the app choose'), el('i', ''), el('span', '', ''));
+    auto.onclick = () => go(null);
+    $('.all-list').replaceChildren(...(wanted ? [] : [auto]), ...rows, ...(rows.length || !wanted ? [] : [el('p', 'none', 'No country by that name')]));
+  };
+  $('.search').value = '';
+  $('.search').oninput = () => draw($('.search').value);
+  draw('');
+  $('.search').focus();
 }
 
 function start(mode) {
@@ -963,6 +1005,10 @@ addEventListener('keydown', (e) => {
   if (target.classList?.contains('question')) {
     if (e.key === 'Escape') target.blur();
     if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); app.sendChat(); }
+    return;
+  }
+  if (target.classList?.contains('search')) {
+    if (e.key === 'Escape') pickCountry(false);
     return;
   }
   if (target.tagName === 'TEXTAREA') {

@@ -100,18 +100,36 @@
       </button>
     </header>
     <div class="modes">
-      <button class="pick tutor">
-        <svg viewBox="0 0 24 24"><path d="M3 9l9-5 9 5-9 5zM7 11.5V16c1.5 1.5 3.2 2 5 2s3.5-.5 5-2v-4.5M21 9v6" /></svg>
-        <strong>Tutor</strong>
-        <span class="next-up"></span>
-        <i class="go"><svg viewBox="0 0 24 24"><path d="M5 12h14M13 6l6 6-6 6" /></svg></i>
-      </button>
+      <div class="lead">
+        <button class="pick tutor">
+          <svg viewBox="0 0 24 24"><path d="M3 9l9-5 9 5-9 5zM7 11.5V16c1.5 1.5 3.2 2 5 2s3.5-.5 5-2v-4.5M21 9v6" /></svg>
+          <strong>Tutor</strong>
+          <span class="next-up"></span>
+          <i class="go"><svg viewBox="0 0 24 24"><path d="M5 12h14M13 6l6 6-6 6" /></svg></i>
+        </button>
+        <div class="studying">
+          <small>Country</small>
+          <strong class="now"></strong>
+          <button class="change" title="Change country" aria-label="Change country">
+            <svg viewBox="0 0 24 24"><path d="M4 8h14M14 4l4 4-4 4M20 16H6M10 12l-4 4 4 4" /></svg>
+            <span>Change</span>
+          </button>
+        </div>
+      </div>
       <button class="pick free">
         <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9" /><path d="M15.5 8.5l-2 5-5 2 2-5z" /></svg>
         <strong>Free play</strong>
         <span>Random rounds, mixed with what you learnt</span>
         <i class="go"><svg viewBox="0 0 24 24"><path d="M5 12h14M13 6l6 6-6 6" /></svg></i>
       </button>
+    </div>
+    <div class="picker" hidden>
+      <div class="find">
+        <svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="6.5" /><path d="M16 16l4.5 4.5" /></svg>
+        <input class="search" type="text" placeholder="Search a country" autocomplete="off" spellcheck="false" />
+        <button class="icon close-picker" title="Close" aria-label="Close"><svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18" /></svg></button>
+      </div>
+      <div class="all-list"></div>
     </div>
     <div class="yours" hidden>
       <div class="tag"><span>Your countries</span><small>Click one to go over it again</small></div>
