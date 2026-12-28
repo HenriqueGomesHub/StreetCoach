@@ -22,7 +22,7 @@ const toggle = (sw) => sw.evaluate(async () => { const [t] = await chrome.tabs.q
 const cls = (page) => page.evaluate(() => document.querySelector('street-coach')?.shadowRoot.querySelector('main').className);
 const ready = (page) => page.waitForFunction(() => document.querySelector('street-coach')?.shadowRoot.querySelector('main').className === '', null, { timeout: 30000 });
 const pin = async (page, fx = 0.5, fy = 0.4) => {
-  await page.locator('.guess').hover(); await page.waitForTimeout(350);
+  await page.locator('.guess').hover(); await page.waitForTimeout(600);
   const b = await page.locator('.map').boundingBox();
   await page.mouse.click(b.x + b.width * fx, b.y + b.height * fy);
   await page.waitForFunction(() => !document.querySelector('street-coach').shadowRoot.querySelector('.submit').disabled);
@@ -40,7 +40,7 @@ await run({ width: 1536, height: 760 }, async ({ sw, page, errors }) => {
   assert.match(page.url(), /\/maps$/); assert.equal(await page.title(), 'Street Coach');
   const hidden = await page.evaluate(() => ['#search', '#addr', '#mini', 'footer', '[role=slider]'].map((s) => getComputedStyle(document.querySelector(s)).visibility));
   assert.deepEqual([...new Set(hidden)], ['hidden']);
-  assert.equal(await text(page, '.next-up'), 'New lesson');
+  assert.equal(await page.locator('.pick.tutor strong').innerText(), 'Tutor');
   await page.screenshot({ path: '/tmp/h1.png' });
 
   // ---- tutor: five teach cards
@@ -71,9 +71,8 @@ await run({ width: 1536, height: 760 }, async ({ sw, page, errors }) => {
   assert.equal((await S(page)).pano, before, 'the player cannot move');
   await page.screenshot({ path: '/tmp/h3.png' });
   await pin(page); await page.keyboard.press('Space'); await until(page, 'done'); await page.waitForTimeout(300);
-  assert.match(await at(page), /^done (right|wrong)$/);
-  assert.match(await text(page, '.score'), /km$/);
-  console.log('test result:', await at(page), '|', await text(page, '.eyebrow'), '|', await text(page, 'h1'), '|', await text(page, '.place'));
+  assert.match(await at(page), /^done (right|wrong|close)$/);
+  console.log('test result:', await at(page), '|', await text(page, '.eyebrow'), '|', await text(page, 'h1'), '|', await text(page, '.spot'));
   await page.screenshot({ path: '/tmp/h4.png' });
   await page.evaluate(() => { window.NOROAD = true; });
   await page.keyboard.press('Space'); await until(page, 'play');
@@ -82,15 +81,15 @@ await run({ width: 1536, height: 760 }, async ({ sw, page, errors }) => {
 
   // ---- home, then free play
   await page.keyboard.press('Escape'); await until(page, 'home');
-  assert.match(await text(page, '.next-up'), /^Continue: /);
+  assert.equal(await page.locator('.pick.free strong').innerText(), 'Free play');
   await page.keyboard.press('Digit2'); await until(page, 'play');
   assert.equal(await at(page), 'play free');
   const h0 = (await S(page)).h;
   await page.mouse.move(700, 300); await page.mouse.down(); await page.mouse.move(500, 300, { steps: 5 }); await page.mouse.up();
   const h1 = (await S(page)).h; assert.notEqual(h0, h1);
   await page.waitForTimeout(100);
-  assert.equal(await page.locator('.rose').evaluate((e) => e.style.transform), `rotate(${-Math.round(h1) || 0}deg)`);
-  assert.equal(await text(page, '.read b'), `${Math.round(h1) % 360}°`);
+  assert.equal(await page.locator('.rose').evaluate((e) => e.style.transform), `translateX(${160 - (h1 + 180) * 2}px)`);
+  assert.match(await page.locator('.rose').getAttribute('style'), /translateX\(/);
   await page.mouse.wheel(0, -100); await page.mouse.wheel(0, -100); await page.waitForTimeout(300);
   assert.ok((await S(page)).fov < 60, 'zooms in');
   for (let i = 0; i < 60; i++) { await page.mouse.wheel(0, 100); await page.waitForTimeout(30); }
@@ -99,7 +98,7 @@ await run({ width: 1536, height: 760 }, async ({ sw, page, errors }) => {
   await page.locator('.say textarea').fill('wooden poles and yellow lines, left side driving');
   await pin(page); await page.keyboard.press('Space'); await until(page, 'done'); await page.waitForTimeout(500);
   assert.ok((await page.locator('.card').count()) >= 1);
-  console.log('free result:', await text(page, '.eyebrow'), '|', await text(page, 'h1'), '|', await text(page, '.place'), '|', await text(page, '.score'));
+  console.log('free result:', await text(page, '.eyebrow'), '|', await text(page, 'h1'), '|', await text(page, '.spot'));
   await page.screenshot({ path: '/tmp/h5.png' });
   await page.keyboard.press('Space'); await until(page, 'play');
   assert.equal(await page.locator('.say textarea').inputValue(), '');

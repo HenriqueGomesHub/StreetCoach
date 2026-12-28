@@ -12,6 +12,43 @@ for (const [name2, weight] of Object.entries(kinds)) form.elements[name2].value 
 for (const box2 of form.elements.continents) box2.checked = !continents.length || continents.includes(box2.value);
 form.elements.walk.checked = settings.walk !== false;
 form.elements.areaCodes.checked = Boolean(settings.areaCodes);
+var fill = (range) => range.style.setProperty("--at", `${((Number(range.value) || 0) - range.min) / (range.max - range.min) * 100}%`);
+for (const range of form.querySelectorAll("input[type=range]")) {
+  fill(range);
+  range.addEventListener("input", () => fill(range));
+}
+var chosen = form.querySelector(".chosen");
+var list = form.querySelector(".list");
+var shut = () => {
+  list.hidden = true;
+  chosen.setAttribute("aria-expanded", "false");
+};
+var show = () => {
+  chosen.firstElementChild.textContent = form.elements.lang.selectedOptions[0].textContent;
+  list.replaceChildren(...[...form.elements.lang.options].map((option) => {
+    const item = Object.assign(document.createElement("button"), { type: "button", textContent: option.textContent });
+    item.setAttribute("role", "option");
+    item.setAttribute("aria-selected", option.selected);
+    item.onclick = () => {
+      form.elements.lang.value = option.value;
+      shut();
+      show();
+      form.onchange();
+    };
+    return item;
+  }));
+};
+show();
+chosen.onclick = () => {
+  list.hidden = !list.hidden;
+  chosen.setAttribute("aria-expanded", !list.hidden);
+};
+addEventListener("click", (e) => {
+  if (!e.target.closest(".drop")) shut();
+});
+addEventListener("keydown", (e) => {
+  if (e.key === "Escape") shut();
+});
 form.onsubmit = (e) => e.preventDefault();
 form.onchange = async () => {
   const f = form.elements;
@@ -53,7 +90,7 @@ var reset = document.querySelector(".reset");
 reset.onclick = async () => {
   if (reset.dataset.sure !== "yes") {
     reset.dataset.sure = "yes";
-    reset.textContent = "Click again to erase everything learnt";
+    reset.textContent = "Click again to erase";
     return;
   }
   await chrome.storage.local.remove("state");

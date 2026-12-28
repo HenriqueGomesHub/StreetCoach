@@ -11,6 +11,27 @@ for (const box of form.elements.continents) box.checked = !continents.length || 
 form.elements.walk.checked = settings.walk !== false;
 form.elements.areaCodes.checked = Boolean(settings.areaCodes);
 
+// the sliders fill up to their handle, and the language list is our own instead of the browser's
+const fill = (range) => range.style.setProperty('--at', `${(((Number(range.value) || 0) - range.min) / (range.max - range.min)) * 100}%`);
+for (const range of form.querySelectorAll('input[type=range]')) { fill(range); range.addEventListener('input', () => fill(range)); }
+const chosen = form.querySelector('.chosen');
+const list = form.querySelector('.list');
+const shut = () => { list.hidden = true; chosen.setAttribute('aria-expanded', 'false'); };
+const show = () => {
+  chosen.firstElementChild.textContent = form.elements.lang.selectedOptions[0].textContent;
+  list.replaceChildren(...[...form.elements.lang.options].map((option) => {
+    const item = Object.assign(document.createElement('button'), { type: 'button', textContent: option.textContent });
+    item.setAttribute('role', 'option');
+    item.setAttribute('aria-selected', option.selected);
+    item.onclick = () => { form.elements.lang.value = option.value; shut(); show(); form.onchange(); };
+    return item;
+  }));
+};
+show();
+chosen.onclick = () => { list.hidden = !list.hidden; chosen.setAttribute('aria-expanded', !list.hidden); };
+addEventListener('click', (e) => { if (!e.target.closest('.drop')) shut(); });
+addEventListener('keydown', (e) => { if (e.key === 'Escape') shut(); });
+
 form.onsubmit = (e) => e.preventDefault();
 form.onchange = async () => {
   const f = form.elements;
@@ -64,7 +85,7 @@ if (!box.children.length) box.append(Object.assign(document.createElement('p'), 
 // two clicks, so progress is never wiped by a slip
 const reset = document.querySelector('.reset');
 reset.onclick = async () => {
-  if (reset.dataset.sure !== 'yes') { reset.dataset.sure = 'yes'; reset.textContent = 'Click again to erase everything learnt'; return; }
+  if (reset.dataset.sure !== 'yes') { reset.dataset.sure = 'yes'; reset.textContent = 'Click again to erase'; return; }
   await chrome.storage.local.remove('state');
   location.reload();
 };

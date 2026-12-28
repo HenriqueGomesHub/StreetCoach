@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "Street Coach",
-  "version": "0.8.0",
+  "version": "0.9.3",
   "description": "No-move country practice with a coach, on Google Maps Street View.",
   "minimum_chrome_version": "111",
   "icons": { "128": "icon.png" },

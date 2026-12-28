@@ -4,16 +4,16 @@
   <title>Street Coach</title>
   <link rel="stylesheet" href="options.css" />
   <main>
-    <header><h1>Street Coach</h1><p class="saved" role="status"></p></header>
+    <header><h1>Settings</h1><p class="saved" role="status"></p></header>
     <form>
       <section>
         <h2>Tutor</h2>
         <fieldset class="mix">
           <legend>Lesson mix</legend>
-          <label>Regions inside a country<input type="range" name="inside" min="0" max="10" /></label>
-          <label>Lookalike countries<input type="range" name="versus" min="0" max="10" /></label>
+          <label>Regions<input type="range" name="inside" min="0" max="10" /></label>
+          <label>Lookalikes<input type="range" name="versus" min="0" max="10" /></label>
           <label>Languages<input type="range" name="language" min="0" max="10" /></label>
-          <label>One clue type across countries<input type="range" name="family" min="0" max="10" /></label>
+          <label>Clue types<input type="range" name="family" min="0" max="10" /></label>
         </fieldset>
         <fieldset class="chips">
           <legend>Continents</legend>
@@ -23,22 +23,24 @@
           <label><input type="checkbox" name="continents" value="africa" /><span>Africa</span></label>
           <label><input type="checkbox" name="continents" value="oceania" /><span>Oceania</span></label>
         </fieldset>
-        <label class="switch"><input type="checkbox" name="walk" /><span>New image for every test</span></label>
-        <label class="switch"><input type="checkbox" name="areaCodes" /><span>Teach area codes</span></label>
+        <label class="switch"><input type="checkbox" name="walk" /><span>New image each test</span></label>
+        <label class="switch"><input type="checkbox" name="areaCodes" /><span>Area codes</span></label>
       </section>
       <section>
         <h2>Coach</h2>
-        <label>Anthropic API key<input name="key" type="password" autocomplete="off" placeholder="sk-ant-…" /></label>
-        <p class="hint">Plain feedback uses Haiku. When you talk or type your reasoning, Sonnet reads it.</p>
-        <label>I speak
-          <select name="lang"><option value="en-US">English</option><option value="pt-BR">Portuguese</option></select>
-        </label>
+        <label>API key<input name="key" type="password" autocomplete="off" placeholder="sk-ant-…" /></label>
+        <div class="field">Language
+          <select name="lang" hidden><option value="en-US">English</option><option value="pt-BR">Portuguese</option></select>
+          <div class="drop">
+            <button type="button" class="chosen" aria-haspopup="listbox" aria-expanded="false"><span></span><svg viewBox="0 0 24 24"><path d="M6 9l6 6 6-6" /></svg></button>
+            <div class="list" role="listbox" hidden></div>
+          </div>
+        </div>
       </section>
     </form>
     <section class="wide">
       <h2>Weak spots</h2>
       <button type="button" class="reset">Reset my progress</button>
-      <p class="hint">Missing the country counts three times a missed region. Weak countries come back sooner in both modes.</p>
       <div class="weak"></div>
     </section>
   </main>

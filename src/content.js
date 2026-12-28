@@ -2,12 +2,12 @@ import html from './ui.html';
 import css from './ui.css';
 import * as maps from './maps.js';
 import { countryAt, loadRegions, loadShapes, regionAt, toLatLngRing, toMap } from './countries.js';
-import { distanceKm, lessons, markDead, pick, points, record, strain, weakness } from './learn.js';
-import { FAMILY, answered, catalogue, dropped, emptyTutor, found, judge, atlas, choose, learnt as learntMetas, plan, progress, recall, redo, slipped, taught, upcoming } from './tutor.js';
+import { distanceKm, lessons, markDead, pick, record, strain, weakness } from './learn.js';
+import { FAMILY, answered, catalogue, dropped, emptyTutor, found, judge, atlas, choose, learnt as learntMetas, plan, progress, recall, redo, slipped, taught } from './tutor.js';
 import { nearestCity } from './places.js';
 import { listen } from './voice.js';
 import { guessMap } from './guessmap.js';
-import { ENTRY } from './entry.js';
+import { ENTRY, HOME, HOME_LOOK } from './entry.js';
 
 /**
  * Asks the background page. When the extension has been updated under an open game, the page can no
@@ -29,6 +29,7 @@ const INFO = '<svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M
 const svg = (paths) => `<svg viewBox="0 0 24 24">${paths}</svg>`;
 const ROAD = '<path d="M8 21L10 3M16 21L14 3M12 6v2M12 11v2M12 16v2"/>';
 const CAMERA = '<path d="M4 8h3l2-2h6l2 2h3v11H4z"/><circle cx="12" cy="13" r="3.5"/>';
+const CAR = '<path d="M5 15l1.6-5a2 2 0 0 1 1.9-1.4h7a2 2 0 0 1 1.9 1.4L19 15M3.5 15h17v3.5h-17zM6.5 18.500V20M17.500 18.500V20"/>';
 const LETTER = '<path d="M5 19l5-13 5 13M6.8 14.5h6.4M19 9v10"/>';
 const PIN = '<path d="M12 21s-6.5-5.6-6.5-11a6.5 6.5 0 0 1 13 0c0 5.4-6.5 11-6.5 11z"/><circle cx="12" cy="10" r="2.5"/>';
 const GLOBE = '<circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3c3 3.5 3 14.5 0 18M12 3c-3 3.5-3 14.5 0 18"/>';
@@ -36,7 +37,7 @@ const ICON = {
   architecture: '<path d="M4 11l8-6 8 6v8H4zM10 19v-5h4v5"/>', landscape: '<path d="M3 19l6-10 4 6 2-3 6 7z"/>',
   vegetation: '<circle cx="12" cy="9" r="5.5"/><path d="M12 21v-6.5"/>', sign: '<path d="M12 21V4M6 5h10l3 3-3 3H6z"/>',
   pole: '<path d="M12 3v18M7 7h10M8.5 11h7"/>', bollard: '<path d="M9 21V8a3 3 0 0 1 6 0v13M9 12h6"/>',
-  line: ROAD, street: ROAD, guardrail: ROAD, coverage: CAMERA, car: CAMERA, language: LETTER, plate: LETTER,
+  line: ROAD, street: ROAD, guardrail: ROAD, coverage: CAMERA, car: CAR, language: LETTER, plate: LETTER,
   other: '<circle cx="12" cy="12" r="3"/>',
 };
 const EYE = svg('<path d="M2.5 12s3.5-6 9.5-6 9.5 6 9.5 6-3.5 6-9.5 6-9.5-6-9.5-6z"/><circle cx="12" cy="12" r="2.5"/>');
@@ -113,8 +114,8 @@ async function build() {
   $('.settings').onclick = () => ask('options');
   $('.leave').onclick = leave;
   $('.home-button').onclick = home;
-  $('.change').onclick = () => pickCountry($('.picker').hidden);
-  $('.close-picker').onclick = () => pickCountry(false);
+  $('.change').onclick = () => pickCountry(!a.main.classList.contains('picking'));
+  $('.more').onclick = () => a.main.classList.toggle('showing');
   $('.snap').onclick = () => a.main.classList.add('asking');
   $('.shut').onclick = () => { $('.ask').hidden = true; };
   $('.viewing button').onclick = () => $('.cards .card.tap')?.click();
@@ -131,9 +132,7 @@ async function build() {
   const spin = () => {
     const h = a.on && maps.heading();
     if (typeof h === 'number') {
-      $('.rose').style.transform = `rotate(${-h}deg)`;
-      $('.read b').textContent = `${Math.round(h) % 360}°`;
-      $('.read span').textContent = WIND[Math.round(h / 45) % 8];
+      $('.rose').style.transform = `translateX(${160 - (h + 180) * 2}px)`;
     }
     requestAnimationFrame(spin);
   };
@@ -141,6 +140,7 @@ async function build() {
   return a;
 }
 
+/** The compass as a tape of directions sliding under a fixed pointer: letters only, two pixels a degree. */
 function drawRose(svg) {
   const add = (tag, attrs, text = '') => {
     const node = document.createElementNS('http://www.w3.org/2000/svg', tag);
@@ -148,11 +148,12 @@ function drawRose(svg) {
     node.textContent = text;
     svg.append(node);
   };
-  for (let d = 0; d < 360; d += 5)
-    add('line', { x1: 0, y1: -56, x2: 0, y2: d % 30 ? -52.5 : -49.5, transform: `rotate(${d})`, class: d % 30 ? '' : 'major' });
-  for (let d = 0; d < 360; d += 30)
-    if (d % 90) add('text', { y: -43, transform: `rotate(${d})`, class: 'small' }, String(d / 10));
-    else add('text', { y: -41, transform: `rotate(${d})`, class: d ? '' : 'north' }, 'NESW'[d / 90]);
+  for (let d = -180; d < 540; d += 5) {
+    const x = (d + 180) * 2;
+    const at = ((d % 360) + 360) % 360;
+    add('line', { x1: x, x2: x, y1: at % 45 ? (at % 15 ? 34 : 31) : 27, y2: 38, class: at % 45 ? (at % 15 ? 'minor' : '') : 'major' });
+    if (at % 45 === 0) add('text', { x, y: 19, class: at % 90 ? 'small' : at ? '' : 'north' }, WIND[at / 45]);
+  }
 }
 
 function grow(area) {
@@ -235,11 +236,6 @@ function partOf(code, lat, lng) {
   const word = ns && ew ? `${ns}-${ew}` : ns || ew || 'centre';
   return `${word[0].toUpperCase()}${word.slice(1)}`;
 }
-const whereIn = (code, lat, lng) => {
-  const part = partOf(code, lat, lng);
-  return part && `${part} of the country`;
-};
-const km = (value) => `${value < 10 ? value.toFixed(1) : Math.round(value).toLocaleString('en')} km`;
 
 function el(tag, className, ...children) {
   const node = document.createElement(tag);
@@ -258,21 +254,28 @@ function tap(node, run) {
   return node;
 }
 /** A clue's text as one point per sentence: each thing to check stands on its own line. */
-function bullets(text) {
-  const parts = text.split(/(?<=[.!?])\s+(?=[A-Z0-9"“(])/).map((part) => part.trim()).filter(Boolean);
-  if (parts.length < 2) return el('p', '', text);
-  return el('ul', 'points', ...parts.map((part) => el('li', '', part.replace(/\.$/, ''))));
+function bullets(text, lines) {
+  const parts = lines ?? text.split(/(?<=[.!?])\s+(?=[A-Z0-9"“(])/).map((part) => part.trim()).filter(Boolean);
+  return el('ul', 'points', ...parts.map((part) => el('li', part.kind ?? '', (part.text ?? part).replace(/\.$/, ''))));
 }
-function card({ family, tag, title, text, url, src, look, show, kind = '' }) {
+const FAMILIES = new Set(Object.values(FAMILY));
+/**
+ * One clue in one box: a single title with its icon, then short lines. `lines` are typed:
+ * `here` is what this place has, `not` is what the wrong guess has instead.
+ */
+function card({ family, tag, title, text, lines, url, src, look, show, kind = '' }) {
   const info = url && el('a', 'info');
   if (info) {
     Object.assign(info, { href: url, target: '_blank', rel: 'noreferrer', innerHTML: INFO });
     info.dataset.tip = `Source: ${src}`;
     info.setAttribute('aria-label', `Source: ${src}`);
   }
-  const label = el('div', 'tag', el('span', '', tag), info);
+  // the clue's own name is the title; the kind of clue is only the icon
+  const label = el('div', 'tag', el('span', '', title ?? tag), info);
   if (family) label.insertAdjacentHTML('afterbegin', svg(ICON[family] ?? ICON.other));
-  const box = el('div', `card ${kind}`, label, title && el('strong', '', title), bullets(text));
+  const sub = title && tag && !FAMILIES.has(tag) && el('small', 'sub', tag);
+  const body = kind.includes('note') ? el('p', '', text) : bullets(text ?? '', lines);
+  const box = el('div', `card ${kind}`, label, sub, body);
   // the whole box is the button: it turns the view to the clue
   if (look || show) {
     label.insertBefore(el('i', 'eye'), info || null).innerHTML = EYE;
@@ -319,17 +322,16 @@ function metaRow(meta) {
   const at = place(meta.code, lat, lng);
   const where = [at.regionName, clue.st >= 2 && at.city].filter(Boolean).join(' · ');
   const row = el('div', '', el('small', '', where), el('span', '', clue.t.replace(/^[^:]{2,24}: /, '')), bullets(clue.s));
-  row.insertAdjacentHTML('afterbegin', svg(ICON[clue.f] ?? ICON.other));
   return tap(row, () => { if (!row.classList.contains('gone') && !row.classList.contains('on')) peek(meta, row); });
 }
 const list = (title, metas) =>
-  metas.length ? el('div', 'card', el('div', 'tag', el('span', '', title)), el('div', 'rows', ...metas.map(metaRow))) : null;
+  metas.length ? el('div', 'card', Object.assign(el('div', 'tag'), { innerHTML: svg(CAMERA) + `<span>${title}</span>` }), el('div', 'rows', ...metas.map(metaRow))) : null;
 /** The same kind of clue in the rest of the country: what to tell this one apart from. */
 function compare(meta, country) {
   const clues = app.data[meta.code].clues;
   const others = app.metas.filter((m) => m.code === meta.code && m.key !== meta.key && m.regional && m.family === meta.family)
     .sort((a, b) => clues[a.id].st - clues[b.id].st).slice(0, 5);
-  return list(`Compare with the rest of ${country}`, others);
+  return list('Compare', others);
 }
 /** What else is true of the region this meta is in. */
 function moreIn(meta, region, regionName) {
@@ -396,13 +398,13 @@ const clueCard = (code, id, look) => {
 const versusCards = (code, id, only) =>
   app.data[code].clues[id].dif
     .filter(([other]) => app.data[other] && (!only || other === only))
-    .map(([other, how]) => card({ kind: 'versus', tag: `Not ${app.data[other].name}`, text: how }));
+    .map(([other, how]) => card({ kind: 'versus', tag: `Not ${app.data[other].name}`, lines: [{ kind: 'not', text: how }] }));
 
-function head({ eyebrow = '', title, where = '', score = '' }) {
+function head({ eyebrow = '', title, guessed = '', where = '' }) {
   app.$('.eyebrow').textContent = eyebrow;
   app.$('h1').textContent = title;
-  app.$('.place').textContent = where;
-  app.$('.score').textContent = score;
+  app.$('.guessed').textContent = guessed;
+  app.$('.spot').textContent = where;
 }
 const cards = (list) => app.$('.cards').replaceChildren(...list.filter(Boolean));
 function bar(title, dots = []) {
@@ -460,25 +462,23 @@ function leave() {
 }
 
 function home() {
+  // back over the valley the session opened on, never the last round's road
+  if (app.round) maps.go(HOME, HOME_LOOK).catch(() => null);
+  maps.show();
+  setTimeout(maps.show, 1500);
   app.mode = null;
   app.round = null;
   app.voice.stop();
-  app.$('.next-up').textContent = upcoming(app.state.tutor, app.metas, app.data, app.prefs);
-  // the country in hand, and the list to pick another from
   const studying = app.state.tutor.focus;
-  app.$('.now').textContent = studying ? app.data[studying].name : 'The app chooses';
+  app.$('.now').textContent = studying ? app.data[studying].name : '';
   pickCountry(false);
   // countries already worked on, weakest first; clicking one teaches it again now
   const rows = progress(app.state.tutor, app.metas)
     .sort((a, b) => weakness(app.state, b.code) - weakness(app.state, a.code) || a.done / a.total - b.done / b.total);
   app.$('.done-list').replaceChildren(...rows.map((row) => {
     const name = app.data[row.code].name;
-    const bar = el('i', '');
-    bar.style.width = `${Math.round((row.done / row.total) * 100)}%`;
-    const weak = weakness(app.state, row.code) >= 3;
-    const label = el('strong', '', name);
-    if (weak) label.dataset.flag = 'weak';
-    const item = el('button', `country ${weak ? 'weak' : ''}`, label, el('div', 'meter', bar), el('span', '', `${row.done}/${row.total}`));
+    const share = row.done / row.total;
+    const item = el('button', `country ${share < 0.34 ? 'low' : share < 0.75 ? 'mid' : 'high'}`, el('strong', '', name), el('span', '', `${row.done}/${row.total}`));
     item.title = `Go over ${name} again`;
     item.onclick = () => run(async () => {
       await saveTutor(redo(app.state.tutor, row.code, `Again: ${name}`, app.metas));
@@ -486,14 +486,13 @@ function home() {
     });
     return item;
   }));
-  app.$('.yours').hidden = !rows.length;
-  screen('home');
+  app.$('.more').hidden = !rows.length;
+  screen(rows.length && app.main.classList.contains('showing') ? 'home showing' : 'home');
 }
 
 /** Opens or closes the list of every country, to choose what the tutor teaches next. */
 function pickCountry(open) {
   const { $ } = app;
-  $('.picker').hidden = !open;
   app.main.classList.toggle('picking', open);
   if (!open) return;
   const tutor = app.state.tutor;
@@ -509,14 +508,12 @@ function pickCountry(open) {
   });
   const draw = (query) => {
     const wanted = query.trim().toLowerCase();
-    const rows = all.filter((row) => row.name.toLowerCase().includes(wanted)).map((row) => {
-      const bar = el('i', '');
-      bar.style.width = `${Math.round((row.done / row.total) * 100)}%`;
-      const item = el('button', `country ${row.code === tutor.focus ? 'current' : ''}`, el('strong', '', row.name), el('div', 'meter', bar), el('span', '', `${row.done}/${row.total}`));
+    const rows = all.filter((row) => row.name.toLowerCase().includes(wanted)).sort((a, b) => (b.code === tutor.focus) - (a.code === tutor.focus)).map((row) => {
+      const item = el('button', `country ${row.code === tutor.focus ? 'current' : ''}`, el('strong', '', row.name));
       item.onclick = () => go(row.code);
       return item;
     });
-    const auto = el('button', 'country auto', el('strong', '', 'Let the app choose'), el('i', ''), el('span', '', ''));
+    const auto = el('button', `country auto ${tutor.focus ? '' : 'current'}`, el('strong', '', 'Let the app choose'));
     auto.onclick = () => go(null);
     $('.all-list').replaceChildren(...(wanted ? [] : [auto]), ...rows, ...(rows.length || !wanted ? [] : [el('p', 'none', 'No country by that name')]));
   };
@@ -638,18 +635,20 @@ async function finishTest(round) {
   const wrongCountry = pin.country.code !== meta.code;
   await save({ ...strain(app.state, meta.code, correct ? 'right' : wrongCountry ? 'country' : 'region'), tutor: answered(app.state.tutor, meta.key, correct) });
   head({
-    eyebrow: correct ? 'Correct' : wrongCountry ? `You said ${pin.country.name}` : `Wrong region · you said ${guessRegion?.name ?? 'somewhere else'}`,
-    title: truth.country, where: [whereIn(meta.code, spot[1], spot[2]), placeLine(truth)].filter(Boolean).join(' · '), score: km(away),
+    eyebrow: correct ? 'Right region' : wrongCountry ? 'Wrong country' : 'Right country, wrong region',
+    title: [truth.country, truth.regionName].filter(Boolean).join(' · '),
+    guessed: correct ? '' : `You said ${wrongCountry ? pin.country.name : guessRegion?.name ?? 'another region'}`,
+    where: placeLine(truth).replace(`${truth.regionName} · `, ''),
   });
   cards([
     clueCard(meta.code, meta.id, round.look),
     scopeCard(meta, app.data[meta.code].clues[meta.id], truth),
     ...versusCards(meta.code, meta.id, wrongCountry ? pin.country.code : null),
-    !correct && card({ kind: 'note', tag: 'Again soon', text: 'This one comes back at the end, on a new image.' }),
+    !correct && card({ kind: 'note', tag: 'Again soon', text: 'It comes back at the end, on a new image.' }),
   ]);
   app.$('.next').textContent = 'Next';
   app.map({ type: 'reveal', guess: pin.latLng, latLng: [spot[1], spot[2]], area: areaOf(meta.code, meta.regions.length ? meta.regions : [truth.region]) });
-  screen(`done ${correct ? 'right' : 'wrong'}`);
+  screen(`done ${correct ? 'right' : wrongCountry ? 'wrong' : 'close'}`);
 }
 
 // ---------------------------------------------------------------- free play
@@ -732,11 +731,14 @@ async function finishFree(round) {
   const said = $('textarea').value.trim();
 
   head({
-    eyebrow: rightRegion ? 'Right region' : rightCountry ? `Right country · you said ${guessRegion?.name ?? 'another region'}` : `You said ${round.pin.country.name}`,
-    title: truth.country, where: placeLine(truth), score: points(away).toLocaleString('en'),
+    eyebrow: rightRegion ? 'Right region' : rightCountry ? 'Right country, wrong region' : 'Wrong country',
+    title: [truth.country, truth.regionName].filter(Boolean).join(' · '),
+    guessed: rightRegion ? '' : `You said ${rightCountry ? guessRegion?.name ?? 'another region' : round.pin.country.name}`,
+    where: placeLine(truth).replace(`${truth.regionName} · `, ''),
   });
+  cards([]);
   app.map({ type: 'reveal', guess: round.pin.latLng, latLng: truthAt, area: areaOf(round.code, [truth.region]) });
-  screen(`done ${rightRegion ? 'right' : rightCountry ? '' : 'wrong'}`);
+  screen(`done ${rightRegion ? 'right' : rightCountry ? 'close' : 'wrong'}`);
   app.$('.next').textContent = 'Next round';
 
   const base = { code: round.code, guess, pano: round.spot[0] };
@@ -747,25 +749,25 @@ async function finishFree(round) {
   if (miss === 'country') tutor = recall(tutor, round.code);
   const before = { ...strain(app.state, round.code, miss), tutor };
   await save(record(before, { ...base, missed: !rightCountry && main ? [main] : [] }));
-  const fact = (l, why, look) => card({ family: l.family, tag: FAMILY[l.family] ?? 'Clue', title: l.title, text: why ?? l.text, url: l.url, src: l.src ?? 'Plonk It', look });
-  const regionCards = (list) => list.map((l) => card({ family: l.family, tag: truth.regionName ? `In or near ${truth.regionName}` : 'Near here', title: l.title, text: l.text, url: l.url, src: l.src }));
+  const fact = (l, lines, look) => card({ family: l.family, tag: FAMILY[l.family] ?? 'Clue', title: l.title, text: l.text, lines, url: l.url, src: l.src ?? 'Plonk It', look });
+  const regionCards = (list) => list.map((l) => card({ family: l.family, tag: truth.regionName ? `Also around ${truth.regionName}` : 'Also near here', title: l.title, text: l.text, url: l.url, src: l.src }));
   // three boxes at most, so the panel never needs scrolling
   const guessName = round.pin.country.name;
   // told apart: what the guides say separates the two countries, from either side
   const apart = rightCountry ? [] : [
-    ...Object.values(data[round.code].clues).flatMap((c) => c.dif.filter(([other]) => other === guess).map(([, how]) => `${truth.country}: ${how}`)),
-    ...Object.values(data[guess]?.clues ?? {}).flatMap((c) => c.dif.filter(([other]) => other === round.code).map(([, how]) => `${guessName}: ${how}`)),
+    ...Object.values(data[round.code].clues).flatMap((c) => c.dif.filter(([other]) => other === guess).map(([, how]) => ({ kind: 'here', text: `${truth.country}: ${how}` }))),
+    ...Object.values(data[guess]?.clues ?? {}).flatMap((c) => c.dif.filter(([other]) => other === round.code).map(([, how]) => ({ kind: 'not', text: `${guessName}: ${how}` }))),
   ].slice(0, 3);
   const first = [
     slip && card({ family: meta.family, tag: 'You learnt this one', title: data[meta.code].clues[meta.id].t, text: data[meta.code].clues[meta.id].s, look: lookAt(round.spot, meta.id) }),
     slip && card({ kind: 'note', tag: 'Back in your reviews', text: 'It returns in the tutor sooner, on a new image.' }),
-    apart.length && el('div', 'card versus', el('div', 'tag', el('span', '', `${truth.country} or ${guessName}`)), ...apart.map((line) => el('p', '', line))),
+    apart.length && card({ kind: 'versus', tag: `${truth.country} or ${guessName}`, lines: apart }),
   ].filter(Boolean);
   const offline = (problem) => {
     const facts = [
       ...regionCards(inRegion.slice(0, 2)),
       ...[...taught.here.slice(0, 1), ...taught.about].slice(0, 2).map((l) => fact(l, null, l.look)),
-      taught.contrast[0] && card({ kind: 'versus', tag: `${round.pin.country.name} would have`, text: taught.contrast[0].text }),
+      taught.contrast[0] && card({ kind: 'versus', tag: `${round.pin.country.name} would have`, lines: [{ kind: 'not', text: taught.contrast[0].text }] }),
     ].filter(Boolean).slice(0, Math.max(1, 3 - first.length));
     cards([
       ...first,
@@ -775,11 +777,11 @@ async function finishFree(round) {
     ]);
   };
 
-  // the facts are on screen at once; the coach's answer replaces them when, and if, it comes
-  offline();
+    // with a coach, only what is certain shows while it reads the round: nothing appears and then changes
   const { hasKey } = await ask('load');
-  if (!hasKey) return;
-  $('.cards').prepend(el('div', 'wait'));
+  if (app.round !== round) return;
+  if (!hasKey) return offline();
+  cards([...first, el('div', 'wait', el('i', ''), el('i', ''), el('i', ''))]);
   const answer = await within(30_000, ask('coach', {
     lessons: taught, region: inRegion,
     round: { truth: [truth.country, truth.regionName].filter(Boolean).join(', '), guess: [round.pin.country.name, guessRegion?.name].filter(Boolean).join(', '), km: away, said, date: round.date },
@@ -794,10 +796,13 @@ async function finishFree(round) {
     seen: (answer.reply.noticed ?? []).filter((id) => byId.has(id)).map((id) => byId.get(id)),
   }));
   cards([
-    said && answer.reply.thinking && card({ tag: 'Your thinking', text: answer.reply.thinking }),
+    said && answer.reply.thinking && card({ kind: 'note', tag: 'Your thinking', text: answer.reply.thinking }),
     ...first,
-    ...missed.map((m) => fact(byId.get(m.id), m.why, byId.get(m.id).look)),
-    answer.reply.remember && card({ kind: 'note', tag: 'Remember', text: answer.reply.remember }),
+    ...missed.map((m) => fact(byId.get(m.id), [
+      (m.here ?? m.why) && { kind: 'here', text: m.here ?? m.why },
+      m.not && { kind: 'not', text: m.not },
+    ].filter(Boolean), byId.get(m.id).look)),
+    answer.reply.remember && card({ kind: 'note keep', tag: 'Remember', text: answer.reply.remember }),
     // what the guides say about this region stays, whatever the coach chose to talk about
     ...regionCards(inRegion.filter((l) => !missed.some((m) => m.id === l.id)).slice(0, 2)),
   ]);

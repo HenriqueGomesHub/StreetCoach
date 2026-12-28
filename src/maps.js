@@ -16,6 +16,9 @@ function markCanvas() {
   canvas = biggest ?? null;
 }
 
+/** Lets the Street View canvas show through, for the home screen as well as a round. */
+export const show = () => markCanvas();
+
 export const isSession = () => 'scSession' in root.dataset;
 
 // Maps rewrites the rest of the address after loading; this flag is what marks a panorama

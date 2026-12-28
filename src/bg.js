@@ -41,11 +41,14 @@ Rules:
 - PHOTO TAKEN is when this photo was shot. A fact about coverage or camera from other years does not apply to it: never use it.
 - If they said nothing, leave "thinking" empty.
 - If the guess was right, still name the strongest clue they did not mention.
-- Plain, direct words. No praise, no filler, no emojis. "thinking" at most 35 words, each "why" at most 25, "remember" at most 16.
+- Write like a note on a card, not a sentence in a report. No praise, no filler, no emojis, no "this", "here", "your guess".
+- "here" is the clue as it is in the answer's place: at most 10 words, starting with the thing itself ("White bollard, red reflector only"). For a fact that is not IN VIEW start with "Look for".
+- "not" is what the guessed place has instead: at most 10 words, starting with its name and a colon ("Poland: red band all the way round"). Leave it empty when the facts do not say, or when the guess was right.
+- "thinking" at most 25 words. "remember" at most 12 words, written as a rule ("Red reflector only on white = Netherlands").
 
 Reply with JSON only:
-{"thinking": string, "missed": [{"id": fact id, "why": string}], "noticed": [fact ids the player did mention], "remember": string}
-"missed" has 1 to 3 facts the player did not mention, most useful first: IN VIEW first, then facts that separate this region from the one they guessed. "remember" is one rule that tells the answer apart from the guess, or from its closest lookalike.`;
+{"thinking": string, "missed": [{"id": fact id, "here": string, "not": string}], "noticed": [fact ids the player did mention], "remember": string}
+"missed" has 1 to 3 facts the player did not mention, most useful first: IN VIEW first, then facts that separate this region from the one they guessed. "remember" tells the answer apart from the guess, or from its closest lookalike.`;
 
 async function coach({ round, lessons, region = [] }) {
   const { key } = await settings();
