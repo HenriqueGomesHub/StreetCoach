@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { answered, catalogue, emptyTutor, judge, plan, taught, dropped } from '../src/tutor.js';
+import { answered, catalogue, choose, emptyTutor, judge, level, plan, taught, dropped } from '../src/tutor.js';
 
 const data = JSON.parse(readFileSync(new URL('../data/countries.json', import.meta.url)));
 const metas = catalogue(data);
@@ -136,4 +136,15 @@ test('a chosen country is taught next, ahead of the app\'s own order, until the 
   t = runLesson(t, 0).t;
   assert.equal(plan(t, metas, data, only, Math.random, 0).lesson.code, other, 'it stays in the chosen country');
   assert.equal(choose(t, null, metas, data, only).focus, null);
+});
+
+test('a country is taught from its easiest clues to its hardest', () => {
+  for (const code of ['IN', 'MN', 'BR']) {
+    const t = choose(emptyTutor(), code, metas, data);
+    const first = t.lesson.keys.map((key) => metas.find((m) => m.key === key));
+    const rest = metas.filter((m) => m.code === code && m.regional && !t.lesson.keys.includes(m.key));
+    const hardest = Math.max(...first.map((m) => level(m, data)));
+    assert.ok(rest.every((m) => level(m, data) >= hardest), `${code} starts with its easiest clues`);
+    console.log('#', code, 'first lesson:', first.map((m) => `${m.family}: ${data[code].clues[m.id].t}`).join(' | ').slice(0, 300));
+  }
 });

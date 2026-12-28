@@ -70,19 +70,20 @@ function spread(list, n, by, rnd) {
   return out;
 }
 
-// what the place itself looks like teaches a region better than which camera car drove it
-const LOOK = { car: 0.2, coverage: 0.2, other: 0.5 };
-
 /**
- * Five regional metas of one country: one kind of clue across the country first, so the lesson is
- * about how the regions differ. `spare` (the country-wide clues) fills a lesson the regional ones cannot.
+ * How soon a clue is worth teaching, lowest first. The Google car and the camera split a country
+ * at a glance; poles, bollards, plates, signs and road lines are the next things anyone can see;
+ * buildings and terrain take more looking; telling one plant from another comes last. A clue that
+ * covers several regions comes before one that marks a single place.
  */
+const EASE = { car: 0, coverage: 0, pole: 1, bollard: 1, plate: 1, language: 1, sign: 1, line: 1, guardrail: 1, street: 2, architecture: 2, landscape: 2, vegetation: 3, other: 3 };
+export const level = (meta, data) =>
+  (EASE[meta.family] ?? 3) * 2 + (data[meta.code].clues[meta.id].st >= 2 ? 3 : 0) - Math.min(meta.regions.length, 3) * 0.5;
+
+/** A country is taught from its easiest clues to its most specialised: each lesson takes the five easiest left. */
 function countryLesson(code, list, spare, data, rnd) {
-  const families = Object.entries(group(list, (m) => m.family)).filter(([, of]) => of.length >= 3);
-  const theme = families.length ? weighted(families.map(([f, of]) => [f, of.length * (LOOK[f] ?? 1)]), rnd) : null;
-  const themed = spread(list.filter((m) => m.family === theme), LESSON, (m) => m.regions[0] ?? m.key, rnd);
-  const rest = spread(list.filter((m) => !themed.includes(m)), LESSON - themed.length, (m) => m.regions[0] ?? m.family, rnd);
-  const metas = [...themed, ...rest];
+  const ordered = shuffle(list, rnd).sort((a, b) => level(a, data) - level(b, data));
+  const metas = ordered.slice(0, LESSON);
   metas.push(...shuffle(spare, rnd).slice(0, LESSON - metas.length));
   return { title: `Inside ${data[code].name}`, code, metas };
 }

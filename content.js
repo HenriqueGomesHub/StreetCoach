@@ -472,13 +472,11 @@
       }
     return out;
   }
-  var LOOK = { car: 0.2, coverage: 0.2, other: 0.5 };
+  var EASE = { car: 0, coverage: 0, pole: 1, bollard: 1, plate: 1, language: 1, sign: 1, line: 1, guardrail: 1, street: 2, architecture: 2, landscape: 2, vegetation: 3, other: 3 };
+  var level = (meta, data) => (EASE[meta.family] ?? 3) * 2 + (data[meta.code].clues[meta.id].st >= 2 ? 3 : 0) - Math.min(meta.regions.length, 3) * 0.5;
   function countryLesson(code, list2, spare, data, rnd) {
-    const families = Object.entries(group(list2, (m10) => m10.family)).filter(([, of2]) => of2.length >= 3);
-    const theme = families.length ? weighted(families.map(([f10, of2]) => [f10, of2.length * (LOOK[f10] ?? 1)]), rnd) : null;
-    const themed = spread(list2.filter((m10) => m10.family === theme), LESSON, (m10) => m10.regions[0] ?? m10.key, rnd);
-    const rest = spread(list2.filter((m10) => !themed.includes(m10)), LESSON - themed.length, (m10) => m10.regions[0] ?? m10.family, rnd);
-    const metas = [...themed, ...rest];
+    const ordered = shuffle(list2, rnd).sort((a10, b10) => level(a10, data) - level(b10, data));
+    const metas = ordered.slice(0, LESSON);
     metas.push(...shuffle(spare, rnd).slice(0, LESSON - metas.length));
     return { title: `Inside ${data[code].name}`, code, metas };
   }
@@ -25041,7 +25039,8 @@ ${o10.prelude.vertexSource}`, define: o10.define }, defaultProjectionData: d10, 
     return { type: "teach", latLng: [lat, lng], box: boxOf(meta.code), area: areaOf(meta.code, [...regions].filter(Boolean)), labels };
   }
   function scopeCard(meta, clue, at2) {
-    const named = (app.regions[meta.code] ?? []).filter((r10) => meta.regions.includes(r10.code)).map((r10) => r10.name);
+    const codes = new Set([...meta.regions, ...meta.seeds.map((seed) => seed[4]), at2.region].filter(Boolean));
+    const named = (app.regions[meta.code] ?? []).filter((r10) => codes.has(r10.code)).map((r10) => r10.name);
     const names = [.../* @__PURE__ */ new Set([...named, ...clue.pl ?? []])].filter((name2, _10, all) => !all.some((other) => other !== name2 && other.includes(name2)));
     const [kind, icon, title2] = !meta.regional ? ["wide", GLOBE, `All over ${at2.country}`] : names.length ? ["part", PIN, "Only"] : clue.st >= 2 ? ["spot", PIN, `Only this one place in ${at2.country}`] : ["part", PIN, `Only this part of ${at2.country}`];
     const head2 = el2("div", "where", el2("strong", "", title2), ...names.map((name2) => el2("span", "", name2)));
@@ -25271,13 +25270,13 @@ ${o10.prelude.vertexSource}`, define: o10.define }, defaultProjectionData: d10, 
       where: placeLine(truth).replace(`${truth.regionName} \xB7 `, "")
     });
     cards([
-      clueCard(meta.code, meta.id, round.look),
       scopeCard(meta, app.data[meta.code].clues[meta.id], truth),
+      clueCard(meta.code, meta.id, round.look),
       ...versusCards(meta.code, meta.id, wrongCountry ? pin.country.code : null),
       !correct && card({ kind: "note", tag: "Again soon", text: "It comes back at the end, on a new image." })
     ]);
     app.$(".next").textContent = "Next";
-    app.map({ type: "reveal", guess: pin.latLng, latLng: [spot[1], spot[2]], area: areaOf(meta.code, meta.regions.length ? meta.regions : [truth.region]) });
+    app.map({ type: "reveal", guess: pin.latLng, latLng: [spot[1], spot[2]], area: areaOf(meta.code, [...new Set([...meta.regions, ...meta.seeds.map((seed) => seed[4]), truth.region].filter(Boolean))]) });
     screen(`done ${correct ? "right" : wrongCountry ? "wrong" : "close"}`);
   }
   function recallRound() {

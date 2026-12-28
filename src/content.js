@@ -368,7 +368,9 @@ function onMap(meta, spot) {
  * game that is the difference between a clue for the region and a clue for the country.
  */
 function scopeCard(meta, clue, at) {
-  const named = (app.regions[meta.code] ?? []).filter((r) => meta.regions.includes(r.code)).map((r) => r.name);
+  // every region a verified example of the clue stands in counts, not only the ones the guide names
+  const codes = new Set([...meta.regions, ...meta.seeds.map((seed) => seed[4]), at.region].filter(Boolean));
+  const named = (app.regions[meta.code] ?? []).filter((r) => codes.has(r.code)).map((r) => r.name);
   const names = [...new Set([...named, ...(clue.pl ?? [])])].filter((name, _, all) => !all.some((other) => other !== name && other.includes(name)));
   const [kind, icon, title] = !meta.regional
     ? ['wide', GLOBE, `All over ${at.country}`]
@@ -641,13 +643,13 @@ async function finishTest(round) {
     where: placeLine(truth).replace(`${truth.regionName} · `, ''),
   });
   cards([
-    clueCard(meta.code, meta.id, round.look),
     scopeCard(meta, app.data[meta.code].clues[meta.id], truth),
+    clueCard(meta.code, meta.id, round.look),
     ...versusCards(meta.code, meta.id, wrongCountry ? pin.country.code : null),
     !correct && card({ kind: 'note', tag: 'Again soon', text: 'It comes back at the end, on a new image.' }),
   ]);
   app.$('.next').textContent = 'Next';
-  app.map({ type: 'reveal', guess: pin.latLng, latLng: [spot[1], spot[2]], area: areaOf(meta.code, meta.regions.length ? meta.regions : [truth.region]) });
+  app.map({ type: 'reveal', guess: pin.latLng, latLng: [spot[1], spot[2]], area: areaOf(meta.code, [...new Set([...meta.regions, ...meta.seeds.map((seed) => seed[4]), truth.region].filter(Boolean))]) });
   screen(`done ${correct ? 'right' : wrongCountry ? 'wrong' : 'close'}`);
 }
 
