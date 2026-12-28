@@ -24976,7 +24976,7 @@ ${o10.prelude.vertexSource}`, define: o10.define }, defaultProjectionData: d10, 
     row.classList.add("busy");
     let shown = null;
     for (const seed of seeds) {
-      if (await open(seed, lookAt(seed, meta.id)).catch(() => null)) {
+      if (await open(seed, viewOf(seed, meta.id)).catch(() => null)) {
         shown = seed;
         break;
       }
@@ -24989,14 +24989,14 @@ ${o10.prelude.vertexSource}`, define: o10.define }, defaultProjectionData: d10, 
       row.querySelector("small").textContent = "No image right now";
       return app.$(".cards .card.tap")?.click();
     }
-    const look = lookAt(shown, meta.id);
+    const look = viewOf(shown, meta.id);
     for (const other of app.$(".cards").querySelectorAll(".on")) other.classList.remove("on");
     row.classList.add("on");
     row.scrollIntoView({ block: "nearest", behavior: "smooth" });
     app.map(onMap(meta, shown));
     mark(look.tight ? look : null);
     const at2 = place2(meta.code, shown[1], shown[2]);
-    app.$(".viewing span").textContent = `${app.data[meta.code].clues[meta.id].t.replace(/^[^:]{2,24}: /, "")} \xB7 ${at2.regionName || at2.country}`;
+    app.$(".viewing span").textContent = shows(shown, meta.id) ? `${app.data[meta.code].clues[meta.id].t.replace(/^[^:]{2,24}: /, "")} \xB7 ${at2.regionName || at2.country}` : `${at2.regionName || at2.country} \xB7 a view of the region`;
     app.$(".viewing").hidden = false;
   }
   function metaRow(meta) {
@@ -25059,15 +25059,18 @@ ${o10.prelude.vertexSource}`, define: o10.define }, defaultProjectionData: d10, 
     return el2("div", `card scope ${kind}`, head2);
   }
   function elsewhere(meta, at2) {
+    const family = app.data[meta.code].clues[meta.id].f;
     const rows = reach(meta).filter((r10) => r10.code !== at2.region).map((r10) => {
-      const seeds = alive(meta.seeds).filter(([, lat, lng]) => place2(meta.code, lat, lng).region === r10.code);
+      const own = alive(meta.seeds).filter(([, lat, lng]) => place2(meta.code, lat, lng).region === r10.code);
+      const around = shuffled(alive(app.data[meta.code].spots).filter((spot) => spot[4] === r10.code && spot[3]?.length)).sort((a10, b10) => b10[3].some(([id2]) => app.data[meta.code].clues[id2]?.f === family) - a10[3].some(([id2]) => app.data[meta.code].clues[id2]?.f === family)).slice(0, 5);
+      const seeds = own.length ? own : around;
       if (!seeds.length) return null;
-      const row = el2("div", "", el2("small", "", ""), el2("span", "", r10.name));
+      const row = el2("div", "", el2("small", "", own.length ? "This clue, verified there" : "A view of the region"), el2("span", "", r10.name));
       return tap(row, () => {
         if (!row.classList.contains("gone") && !row.classList.contains("on")) peek(meta, row, seeds);
       });
     }).filter(Boolean);
-    return rows.length ? el2("div", "card", Object.assign(el2("div", "tag"), { innerHTML: svg(CAMERA) + "<span>See it in the other regions</span>" }), el2("div", "rows", ...rows)) : null;
+    return rows.length ? el2("div", "card", Object.assign(el2("div", "tag"), { innerHTML: svg(CAMERA) + "<span>See the other regions</span>" }), el2("div", "rows", ...rows)) : null;
   }
   function mark(look) {
     const ring = app.$(".mark");
@@ -25094,6 +25097,8 @@ ${o10.prelude.vertexSource}`, define: o10.define }, defaultProjectionData: d10, 
     app.$(".mode").textContent = title2;
     app.$(".dots").replaceChildren(...dots.map((kind) => el2("i", kind)));
   }
+  var shows = (spot, id2) => spot[3].some(([clue]) => clue === id2);
+  var viewOf = (spot, id2) => shows(spot, id2) ? lookAt(spot, id2) : { heading: spot[3][0]?.[1] ?? 0, pitch: 0, fov: 90, tight: false };
   var lookAt = (spot, id2) => {
     const [, heading2, pitch, fov] = spot[3].find(([clue]) => clue === id2);
     return { heading: heading2, pitch, fov: Math.max(fov, 45), tight: fov <= 45 };

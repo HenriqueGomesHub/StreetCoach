@@ -296,7 +296,7 @@ async function peek(meta, row, seeds = alive(meta.seeds)) {
   row.classList.add('busy');
   let shown = null;
   for (const seed of seeds) {
-    if (await open(seed, lookAt(seed, meta.id)).catch(() => null)) { shown = seed; break; }
+    if (await open(seed, viewOf(seed, meta.id)).catch(() => null)) { shown = seed; break; }
     if (app.round !== round) return;
   }
   row.classList.remove('busy');
@@ -307,7 +307,7 @@ async function peek(meta, row, seeds = alive(meta.seeds)) {
     row.querySelector('small').textContent = 'No image right now';
     return app.$('.cards .card.tap')?.click();
   }
-  const look = lookAt(shown, meta.id);
+  const look = viewOf(shown, meta.id);
   for (const other of app.$('.cards').querySelectorAll('.on')) other.classList.remove('on');
   row.classList.add('on');
   row.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
@@ -315,7 +315,10 @@ async function peek(meta, row, seeds = alive(meta.seeds)) {
   mark(look.tight ? look : null);
   // said on the view itself, so it is never unclear which clue the image belongs to
   const at = place(meta.code, shown[1], shown[2]);
-  app.$('.viewing span').textContent = `${app.data[meta.code].clues[meta.id].t.replace(/^[^:]{2,24}: /, '')} · ${at.regionName || at.country}`;
+  // a place shown only for its region is named as that, never passed off as an image of the clue
+  app.$('.viewing span').textContent = shows(shown, meta.id)
+    ? `${app.data[meta.code].clues[meta.id].t.replace(/^[^:]{2,24}: /, '')} · ${at.regionName || at.country}`
+    : `${at.regionName || at.country} · a view of the region`;
   app.$('.viewing').hidden = false;
 }
 /** A row that names a meta and where its example is; clicked, it shows the meta and says what it is. */
@@ -398,17 +401,24 @@ function scopeCard(meta, clue, at) {
   return el('div', `card scope ${kind}`, head);
 }
 /**
- * The same clue in the other regions it covers: one row each, and a click shows a verified image
- * of it there. A clue said to hold in four places is only learnt once all four have been seen.
+ * The other regions a clue covers, one row each, so they can be looked at and compared. A verified
+ * image of the clue there comes first; without one, a verified place in that region is shown and
+ * said to be just that: what the region looks like, not proof of the clue.
  */
 function elsewhere(meta, at) {
+  const family = app.data[meta.code].clues[meta.id].f;
   const rows = reach(meta).filter((r) => r.code !== at.region).map((r) => {
-    const seeds = alive(meta.seeds).filter(([, lat, lng]) => place(meta.code, lat, lng).region === r.code);
+    const own = alive(meta.seeds).filter(([, lat, lng]) => place(meta.code, lat, lng).region === r.code);
+    // of the region's other places, the ones about the same kind of clue are the nearest thing to compare
+    const around = shuffled(alive(app.data[meta.code].spots).filter((spot) => spot[4] === r.code && spot[3]?.length))
+      .sort((a, b) => b[3].some(([id]) => app.data[meta.code].clues[id]?.f === family) - a[3].some(([id]) => app.data[meta.code].clues[id]?.f === family))
+      .slice(0, 5);
+    const seeds = own.length ? own : around;
     if (!seeds.length) return null;
-    const row = el('div', '', el('small', '', ''), el('span', '', r.name));
+    const row = el('div', '', el('small', '', own.length ? 'This clue, verified there' : 'A view of the region'), el('span', '', r.name));
     return tap(row, () => { if (!row.classList.contains('gone') && !row.classList.contains('on')) peek(meta, row, seeds); });
   }).filter(Boolean);
-  return rows.length ? el('div', 'card', Object.assign(el('div', 'tag'), { innerHTML: svg(CAMERA) + '<span>See it in the other regions</span>' }), el('div', 'rows', ...rows)) : null;
+  return rows.length ? el('div', 'card', Object.assign(el('div', 'tag'), { innerHTML: svg(CAMERA) + '<span>See the other regions</span>' }), el('div', 'rows', ...rows)) : null;
 }
 /** Rings the clue in the middle of the view when the view is zoomed on one thing. */
 function mark(look) {
@@ -440,6 +450,10 @@ function bar(title, dots = []) {
   app.$('.mode').textContent = title;
   app.$('.dots').replaceChildren(...dots.map((kind) => el('i', kind)));
 }
+/** Whether a spot is a verified image of this clue. */
+const shows = (spot, id) => spot[3].some(([clue]) => clue === id);
+/** Where to look on a spot: at the clue when it is there, otherwise simply around, wide. */
+const viewOf = (spot, id) => (shows(spot, id) ? lookAt(spot, id) : { heading: spot[3][0]?.[1] ?? 0, pitch: 0, fov: 90, tight: false });
 const lookAt = (spot, id) => {
   const [, heading, pitch, fov] = spot[3].find(([clue]) => clue === id);
   return { heading, pitch, fov: Math.max(fov, 45), tight: fov <= 45 };
