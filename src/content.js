@@ -290,12 +290,12 @@ function card({ family, tag, title, text, lines, url, src, look, show, kind = ''
  * Shows another meta in the Street View and on the map, without leaving the lesson card.
  * Reading that a region looks different teaches little; seeing it is the point.
  */
-async function peek(meta, row) {
+async function peek(meta, row, seeds = alive(meta.seeds)) {
   const round = app.round;
   if (row.classList.contains('busy')) return;
   row.classList.add('busy');
   let shown = null;
-  for (const seed of alive(meta.seeds)) {
+  for (const seed of seeds) {
     if (await open(seed, lookAt(seed, meta.id)).catch(() => null)) { shown = seed; break; }
     if (app.round !== round) return;
   }
@@ -352,6 +352,23 @@ function pins(code, names) {
   }
   return found;
 }
+/**
+ * Every region a clue covers, in one place for the card, the map and the verdict: the regions the
+ * guide names, the region of each verified image of it, and the region of each town it names.
+ */
+const reached = new Map();
+function reach(meta) {
+  if (reached.has(meta.key)) return reached.get(meta.key);
+  const clue = app.data[meta.code].clues[meta.id];
+  const codes = new Set(meta.regions);
+  for (const [, lat, lng] of meta.seeds) codes.add(place(meta.code, lat, lng).region);
+  for (const { latLng } of pins(meta.code, clue.pl ?? [])) codes.add(place(meta.code, ...latLng).region);
+  const list = (app.regions[meta.code] ?? []).filter((r) => codes.has(r.code)).map((r) => ({ code: r.code, name: r.name }));
+  reached.set(meta.key, list);
+  return list;
+}
+/** The meta as the judge needs it: right means a pin inside any region the clue covers. */
+const judged = (meta) => ({ ...meta, regions: reach(meta).map((r) => r.code) });
 /** What the lesson map shows for a meta on one of its spots: the area, the pin, and the named places. */
 function onMap(meta, spot) {
   const [, lat, lng] = spot;
@@ -359,32 +376,39 @@ function onMap(meta, spot) {
   const clue = app.data[meta.code].clues[meta.id];
   const near = at.city.replace(/^near /, '');
   const labels = pins(meta.code, [...(clue.pl ?? []), near].filter(Boolean));
-  // everywhere the clue is known to be: the regions the guide names, the region of each verified
-  // image of it, and the region of each town it names
-  const regions = new Set([...meta.regions, at.region]);
-  for (const [, seedLat, seedLng] of meta.seeds) regions.add(place(meta.code, seedLat, seedLng).region);
-  for (const { latLng } of labels) regions.add(place(meta.code, ...latLng).region);
-  return { type: 'teach', latLng: [lat, lng], box: boxOf(meta.code), area: areaOf(meta.code, [...regions].filter(Boolean)), labels };
+  const regions = [...new Set([...reach(meta).map((r) => r.code), at.region])].filter(Boolean);
+  return { type: 'teach', latLng: [lat, lng], box: boxOf(meta.code), area: areaOf(meta.code, regions), labels };
 }
 /**
- * Where the meta holds, said outright: one place, one part of the country, or all of it. In this
- * game that is the difference between a clue for the region and a clue for the country.
+ * Where the meta holds, said outright: one place, one part of the country, or all of it. When it
+ * holds in several regions, the one on screen is marked, so it is never a guess which one this is.
  */
 function scopeCard(meta, clue, at) {
-  // every region a verified example of the clue stands in counts, not only the ones the guide names
-  const codes = new Set([...meta.regions, ...meta.seeds.map((seed) => seed[4]), at.region].filter(Boolean));
-  const named = (app.regions[meta.code] ?? []).filter((r) => codes.has(r.code)).map((r) => r.name);
-  const names = [...new Set([...named, ...(clue.pl ?? [])])].filter((name, _, all) => !all.some((other) => other !== name && other.includes(name)));
+  const regions = reach(meta);
+  const names = regions.length ? regions.map((r) => r.name) : (clue.pl ?? []);
   const [kind, icon, title] = !meta.regional
     ? ['wide', GLOBE, `All over ${at.country}`]
     : names.length
-      ? ['part', PIN, 'Only']
+      ? ['part', PIN, names.length > 1 ? 'Only in' : 'Only']
       : clue.st >= 2
         ? ['spot', PIN, `Only this one place in ${at.country}`]
         : ['part', PIN, `Only this part of ${at.country}`];
-  const head = el('div', 'where', el('strong', '', title), ...names.map((name) => el('span', '', name)));
+  const head = el('div', 'where', el('strong', '', title), ...(meta.regional ? names : []).map((name) => el('span', name === at.regionName && names.length > 1 ? 'here' : '', name)));
   head.insertAdjacentHTML('afterbegin', svg(icon));
   return el('div', `card scope ${kind}`, head);
+}
+/**
+ * The same clue in the other regions it covers: one row each, and a click shows a verified image
+ * of it there. A clue said to hold in four places is only learnt once all four have been seen.
+ */
+function elsewhere(meta, at) {
+  const rows = reach(meta).filter((r) => r.code !== at.region).map((r) => {
+    const seeds = alive(meta.seeds).filter(([, lat, lng]) => place(meta.code, lat, lng).region === r.code);
+    if (!seeds.length) return null;
+    const row = el('div', '', el('small', '', ''), el('span', '', r.name));
+    return tap(row, () => { if (!row.classList.contains('gone') && !row.classList.contains('on')) peek(meta, row, seeds); });
+  }).filter(Boolean);
+  return rows.length ? el('div', 'card', Object.assign(el('div', 'tag'), { innerHTML: svg(CAMERA) + '<span>See it in the other regions</span>' }), el('div', 'rows', ...rows)) : null;
 }
 /** Rings the clue in the middle of the view when the view is zoomed on one thing. */
 function mark(look) {
@@ -589,12 +613,14 @@ async function teach(lesson) {
     for (const other of app.$('.cards').querySelectorAll('.on')) other.classList.remove('on');
     box.classList.add('on');
   };
-  head({ eyebrow: [at.country, at.regionName].filter(Boolean).join(' · '), title: clue.t });
+  // which place this is comes first: a clue for several regions is shown in one of them
+  head({ eyebrow: at.regionName ? `This is ${at.regionName}, ${at.country}` : at.country, title: clue.t });
   const main = card({ family: clue.f, tag: 'What to look for', text: clue.s, url: clue.u, src: clue.src, show: here });
   main.classList.add('on');
   cards([
     scopeCard(meta, clue, at),
     main,
+    meta.regional && elsewhere(meta, at),
     ...versusCards(meta.code, meta.id),
     meta.regional && compare(meta, at.country),
     moreIn(meta, at.region, at.regionName),
@@ -646,7 +672,7 @@ async function finishTest(round) {
   const truth = place(meta.code, spot[1], spot[2]);
   const away = distanceKm(pin.latLng, [spot[1], spot[2]]);
   const guessRegion = regionAt(app.regions, pin.country.code, ...toMap(pin.latLng));
-  const correct = judge(meta, truth, { code: pin.country.code, region: guessRegion?.code ?? '', km: away });
+  const correct = judge(judged(meta), truth, { code: pin.country.code, region: guessRegion?.code ?? '', km: away });
   const wrongCountry = pin.country.code !== meta.code;
   await save({ ...strain(app.state, meta.code, correct ? 'right' : wrongCountry ? 'country' : 'region'), tutor: answered(app.state.tutor, meta.key, correct) });
   head({
@@ -662,7 +688,7 @@ async function finishTest(round) {
     !correct && card({ kind: 'note', tag: 'Again soon', text: 'It comes back at the end, on a new image.' }),
   ]);
   app.$('.next').textContent = 'Next';
-  app.map({ type: 'reveal', guess: pin.latLng, latLng: [spot[1], spot[2]], area: areaOf(meta.code, [...new Set([...meta.regions, ...meta.seeds.map((seed) => seed[4]), truth.region].filter(Boolean))]) });
+  app.map({ type: 'reveal', guess: pin.latLng, latLng: [spot[1], spot[2]], area: areaOf(meta.code, [...new Set([...reach(meta).map((r) => r.code), truth.region].filter(Boolean))]) });
   screen(`done ${correct ? 'right' : wrongCountry ? 'wrong' : 'close'}`);
 }
 
@@ -862,7 +888,7 @@ async function finishFree(round) {
   const miss = rightRegion ? 'right' : rightCountry ? 'region' : 'country';
   // a meta the tutor taught, missed here: back to the start of its reviews, and taught again below
   const meta = round.meta;
-  const slip = meta && !judge(meta, truth, { code: round.pin.country.code, region: guessRegion?.code ?? '', km: away });
+  const slip = meta && !judge(judged(meta), truth, { code: round.pin.country.code, region: guessRegion?.code ?? '', km: away });
   if (app.mode === 'review' && meta) rest(meta.key, !slip, (performance.now() - round.began) / 1000);
   const taught = lessons(app.state, data, { code: round.code, guess, spot: round.spot });
   const inRegion = regionFacts(round.code, truth.region, new Set(taught.here.map((l) => l.id)), truthAt).slice(0, 4);
