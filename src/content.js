@@ -41,6 +41,7 @@ const ICON = {
   other: '<circle cx="12" cy="12" r="3"/>',
 };
 const EYE = svg('<path d="M2.5 12s3.5-6 9.5-6 9.5 6 9.5 6-3.5 6-9.5 6-9.5-6-9.5-6z"/><circle cx="12" cy="12" r="2.5"/>');
+const LANDS = [['europe', 'Europe'], ['asia', 'Asia'], ['americas', 'Americas'], ['africa', 'Africa'], ['oceania', 'Oceania']];
 const WIND = ['N', 'NE', 'E', 'SE', 'S', 'SW', 'W', 'NW'];
 const anyHeading = () => Math.floor(Math.random() * 360);
 const shuffled = (list) => [...list].sort(() => Math.random() - 0.5);
@@ -129,6 +130,8 @@ async function build() {
   coachChat($, a);
   $('.tutor').onclick = () => run(() => start('tutor'));
   $('.free').onclick = () => run(() => start('free'));
+  $('.review').onclick = () => run(() => start('review'));
+  $('.drill').onclick = () => run(() => start('drill'));
   const spin = () => {
     const h = a.on && maps.heading();
     if (typeof h === 'number') {
@@ -489,6 +492,8 @@ function home() {
     return item;
   }));
   app.$('.more').hidden = !rows.length;
+  app.$('.review').hidden = !learntMetas(app.state.tutor, app.metas).length;
+  app.$('.drill').hidden = !mixPairs().length;
   screen(rows.length && app.main.classList.contains('showing') ? 'home showing' : 'home');
 }
 
@@ -510,19 +515,27 @@ function pickCountry(open) {
   });
   const draw = (query) => {
     const wanted = query.trim().toLowerCase();
-    const rows = all.filter((row) => row.name.toLowerCase().includes(wanted)).sort((a, b) => (b.code === tutor.focus) - (a.code === tutor.focus)).map((row) => {
-      const item = el('button', `country ${row.code === tutor.focus ? 'current' : ''}`, el('strong', '', row.name));
-      item.onclick = () => go(row.code);
-      return item;
-    });
+    const found = all.filter((row) => row.name.toLowerCase().includes(wanted));
+    // by continent, A to Z inside each: a country is found where it is on the map
+    const groups = LANDS.map(([cont, title]) => {
+      const rows = found.filter((row) => app.data[row.code].cont === cont).map((row) => {
+        const item = el('button', `country ${row.code === tutor.focus ? 'current' : ''}`, el('strong', '', row.name));
+        item.onclick = () => go(row.code);
+        return item;
+      });
+      return rows.length ? [el('h4', '', title), ...rows] : [];
+    }).flat();
     const auto = el('button', `country auto ${tutor.focus ? '' : 'current'}`, el('strong', '', 'Let the app choose'));
     auto.onclick = () => go(null);
-    $('.all-list').replaceChildren(...(wanted ? [] : [auto]), ...rows, ...(rows.length || !wanted ? [] : [el('p', 'none', 'No country by that name')]));
+    $('.all-list').replaceChildren(...(wanted ? [] : [auto]), ...groups, ...(groups.length || !wanted ? [] : [el('p', 'none', 'No country by that name')]));
   };
   $('.search').value = '';
   $('.search').oninput = () => draw($('.search').value);
   draw('');
-  $('.search').focus();
+  // the list opens on the country in hand, wherever its continent sits
+  const current = $('.all-list .country.current:not(.auto)');
+  if (current) $('.all-list').scrollTop = Math.max(0, current.offsetTop - $('.all-list').offsetTop - 96);
+  $('.search').focus({ preventScroll: true });
 }
 
 function start(mode) {
@@ -659,16 +672,42 @@ async function finishTest(round) {
  * Four free rounds in ten are not random: they show a meta the tutor has taught, on one of its
  * verified spots. The shaky and the due ones come first, and weak countries more often.
  */
-function recallRound() {
-  if (Math.random() >= 0.4) return null;
+/**
+ * What a review remembers, for this sitting only and never saved: how many rounds have been
+ * played, and the round each clue may come back on.
+ */
+const sitting = { played: 0, back: new Map() };
+/** A clue just reviewed rests: longest when it was answered right and fast, shortest when missed. */
+function rest(key, right, seconds) {
+  sitting.back.set(key, sitting.played + (right ? (seconds < 20 ? 14 : 9) : 5));
+}
+function recallRound(always = false) {
+  if (!always && Math.random() >= 0.4) return null;
   const now = Date.now();
-  const pool = learntMetas(app.state.tutor, app.metas)
-    .map((row) => ({ ...row, spots: alive(row.meta.seeds).filter((s) => s[0] !== app.round?.spot?.[0]) }))
-    .filter((row) => row.spots.length && row.meta.code !== app.state.last);
-  if (!pool.length) return null;
-  const weight = (row) => (row.due <= now ? 3 : 1) * (1 + weakness(app.state, row.meta.code)) / (1 + row.box);
-  let roll = Math.random() * pool.reduce((sum, row) => sum + weight(row), 0);
-  const { meta, spots } = pool.find((row) => (roll -= weight(row)) < 0) ?? pool.at(-1);
+  const drawn = (skip) => learntMetas(app.state.tutor, app.metas)
+    .map((row) => ({ ...row, spots: alive(row.meta.seeds).filter((s) => s[0] !== skip) }))
+    .filter((row) => row.spots.length);
+  // a new place each time; only a review with a single place left to show repeats it
+  const fresh = drawn(app.round?.spot?.[0]);
+  const rows = fresh.length || !always ? fresh : drawn(null);
+  if (!rows.length) return null;
+  let chosen;
+  if (always) {
+    // a review is drawn at random from the clues that have rested long enough; when every clue
+    // is still resting (few are learnt yet), the one that has waited longest comes back
+    const rested = rows.filter((row) => (sitting.back.get(row.meta.key) ?? 0) <= sitting.played);
+    chosen = rested.length
+      ? rested[Math.floor(Math.random() * rested.length)]
+      : [...rows].sort((a, b) => sitting.back.get(a.meta.key) - sitting.back.get(b.meta.key))[0];
+  } else {
+    // not the same country twice in a row
+    const pool = rows.filter((row) => row.meta.code !== app.state.last);
+    if (!pool.length) return null;
+    const weight = (row) => (row.due <= now ? 3 : 1) * (1 + weakness(app.state, row.meta.code)) / (1 + row.box);
+    let roll = Math.random() * pool.reduce((sum, row) => sum + weight(row), 0);
+    chosen = pool.find((row) => (roll -= weight(row)) < 0) ?? pool.at(-1);
+  }
+  const { meta, spots } = chosen;
   const unused = spots.filter((s) => !app.state.used.includes(s[0]));
   const from = unused.length ? unused : spots;
   return { code: meta.code, meta, spot: from[Math.floor(Math.random() * from.length)] };
@@ -677,17 +716,22 @@ function recallRound() {
 async function play() {
   const talking = app.round?.talking;
   loading('Finding a spot');
-  for (;;) {
-    const round = recallRound() ?? pick(app.state, app.data);
+  // a review only ever shows what the tutor has taught
+  const review = app.mode === 'review';
+  for (let tries = 0; ; tries++) {
+    const round = app.mode === 'drill' ? drillRound() : review ? recallRound(true) : recallRound() ?? pick(app.state, app.data);
+    if (!round || (app.mode !== 'free' && tries > 8)) return home();
     const [, , , [[, clueHeading]]] = round.spot;
     // start facing away from the clue, so it has to be found
     const credit = await open(round.spot, { heading: Math.round(clueHeading + 90 + Math.random() * 180) % 360, pitch: 0, fov: 90 });
     if (!app.on) return;
     if (!credit) continue;
-    app.round = { kind: 'free', code: round.code, spot: round.spot, meta: round.meta, date: credit.date, pin: null };
+    app.round = { kind: 'free', code: round.code, spot: round.spot, meta: round.meta, drill: round.drill, date: credit.date, pin: null, began: performance.now() };
+    if (review) sitting.played += 1;
     break;
   }
-  bar('Free play');
+  if (app.round.drill) drillBar();
+  else bar(review ? 'Review' : 'Free play');
   ready(null);
   screen('play free');
   if (talking) app.voice.start();
@@ -712,7 +756,97 @@ function regionFacts(code, region, skip, at) {
   return ids.map((id) => ({ id, family: clues[id].f, title: clues[id].t, text: clues[id].s, url: clues[id].u, src: clues[id].src }));
 }
 
+/** What the guides of country `from` say about country `about`: each line is a fact about `about`. */
+const apartFrom = (from, about) =>
+  [...new Set(Object.values(app.data[from]?.clues ?? {}).flatMap((c) => c.dif.filter(([other]) => other === about).map(([, how]) => how)))]
+    // a line that only compares ("Less common in…") says nothing once it stands alone
+    .filter((how) => !/^(less|more|rarer|also|same|not)\b/i.test(how));
+
+// ---------------------------------------------------------------- mix-up drill
+
+/** The drill's place in this sitting: the pair in hand, rights in a row, and where its facts have got to. */
+const drill = { pair: null, streak: 0, shown: 0, last: [] };
+const DRILL_STREAK = 5;
+/** Pairs of countries taken for each other in play, the most confused first. */
+function mixPairs() {
+  const sum = new Map();
+  for (const [key, times] of Object.entries(app.state.mix ?? {})) {
+    const pair = key.split('>');
+    if (pair.every((code) => alive(app.data[code]?.spots ?? []).some((spot) => spot[3]?.length))) {
+      const id = [...pair].sort().join('|');
+      sum.set(id, (sum.get(id) ?? 0) + times);
+    }
+  }
+  return [...sum].sort((a, b) => b[1] - a[1]).map(([id]) => id.split('|'));
+}
+/** One of the two countries, never the same one three times running, on a place not just shown. */
+function drillRound() {
+  drill.pair ??= mixPairs()[0] ?? null;
+  if (!drill.pair) return null;
+  const [a, b] = drill.pair;
+  let code = Math.random() < 0.5 ? a : b;
+  if (drill.last.length === 2 && drill.last.every((last) => last === code)) code = code === a ? b : a;
+  const spots = alive(app.data[code].spots).filter((spot) => spot[3]?.length && spot[0] !== app.round?.spot?.[0]);
+  if (!spots.length) return null;
+  const unused = spots.filter((spot) => !app.state.used.includes(spot[0]));
+  const from = unused.length ? unused : spots;
+  drill.last = [...drill.last, code].slice(-2);
+  return { code, spot: from[Math.floor(Math.random() * from.length)], drill: { other: code === a ? b : a } };
+}
+const drillBar = () => bar(drill.pair.map((code) => app.data[code].name).join(' or '), Array.from({ length: DRILL_STREAK }, (_, i) => (i < drill.streak ? 'ok' : '')));
+/** Three facts a round, moving on each time, so the pair is taught a little further with every guess. */
+function turnOf(lines, n = 3) {
+  if (lines.length <= n) return lines;
+  return Array.from({ length: n }, (_, i) => lines[(drill.shown + i) % lines.length]);
+}
+/**
+ * Right or wrong, the answer is always explained from both sides: what makes it this country,
+ * and what the other one of the pair would have shown instead.
+ */
+async function finishDrill(round) {
+  const { data } = app;
+  app.voice.stop();
+  const truthAt = [round.spot[1], round.spot[2]];
+  const other = round.drill.other;
+  const right = [round.code, countryAt(app.shapes, ...toMap(truthAt)).code].includes(round.pin.country.code);
+  const truth = place(round.code, ...truthAt);
+  drill.streak = right ? drill.streak + 1 : 0;
+  head({
+    eyebrow: right ? 'Right country' : 'Wrong country',
+    title: [truth.country, truth.regionName].filter(Boolean).join(' · '),
+    guessed: right ? '' : `You said ${round.pin.country.name}`,
+    where: placeLine(truth).replace(`${truth.regionName} · `, ''),
+  });
+  app.map({ type: 'reveal', guess: round.pin.latLng, latLng: truthAt, area: areaOf(round.code, [truth.region]) });
+  // the guides' own words on telling the two apart; without any, each country's general clues
+  const general = (code) => Object.values(data[code].clues).filter((c) => !c.g && c.st === 0 && c.t).map((c) => c.t);
+  const why = apartFrom(other, round.code);
+  const whyNot = apartFrom(round.code, other);
+  const here = lessons(app.state, data, { code: round.code, guess: other, spot: round.spot }).here;
+  const done = drill.streak >= DRILL_STREAK;
+  cards([
+    card({ kind: 'versus', tag: `Why ${truth.country}`, lines: turnOf(why.length ? why : general(round.code)).map((text) => ({ kind: 'here', text })) }),
+    card({ kind: 'versus', tag: `Why not ${data[other].name}`, lines: turnOf(whyNot.length ? whyNot : general(other).map((text) => `${data[other].name}: ${text}`)).map((text) => ({ kind: 'not', text })) }),
+    ...here.slice(0, 1).map((l) => card({ family: l.family, tag: 'In this view', title: l.title, text: l.text, url: l.url, src: l.src ?? 'Plonk It', look: l.look })),
+    done && card({ kind: 'note keep', tag: 'Told apart', text: `${DRILL_STREAK} in a row. This pair leaves your mix-ups.` }),
+  ]);
+  drill.shown += 3;
+  drillBar();
+  app.$('.next').textContent = 'Next round';
+  screen(`done ${right ? 'right' : 'wrong'}`);
+  // a miss in the drill counts for this pair, whatever third country the pin fell on
+  let state = record(strain(app.state, round.code, right ? 'right' : 'country'), { code: round.code, guess: right ? round.code : other, pano: round.spot[0] });
+  if (done) {
+    // told apart: the pair is no longer a mix-up, and the next most confused pair takes its place
+    const [a, b] = drill.pair;
+    state = { ...state, mix: Object.fromEntries(Object.entries(state.mix).filter(([key]) => key !== `${a}>${b}` && key !== `${b}>${a}`)) };
+    Object.assign(drill, { pair: null, streak: 0, shown: 0, last: [] });
+  }
+  await save(state);
+}
+
 async function finishFree(round) {
+  if (round.drill) return finishDrill(round);
   const { $, data } = app;
   round.talking = app.voice.active();
   app.voice.stop();
@@ -723,11 +857,13 @@ async function finishFree(round) {
   const away = distanceKm(round.pin.latLng, truthAt);
   const truth = place(round.code, ...truthAt);
   const guessRegion = regionAt(app.regions, round.pin.country.code, ...toMap(round.pin.latLng));
-  const rightRegion = rightCountry && (!truth.region || guessRegion?.code === truth.region || away <= 150);
+  // the pin has to be inside the region: near it is still a miss
+  const rightRegion = rightCountry && (!truth.region || guessRegion?.code === truth.region);
   const miss = rightRegion ? 'right' : rightCountry ? 'region' : 'country';
   // a meta the tutor taught, missed here: back to the start of its reviews, and taught again below
   const meta = round.meta;
   const slip = meta && !judge(meta, truth, { code: round.pin.country.code, region: guessRegion?.code ?? '', km: away });
+  if (app.mode === 'review' && meta) rest(meta.key, !slip, (performance.now() - round.began) / 1000);
   const taught = lessons(app.state, data, { code: round.code, guess, spot: round.spot });
   const inRegion = regionFacts(round.code, truth.region, new Set(taught.here.map((l) => l.id)), truthAt).slice(0, 4);
   const said = $('textarea').value.trim();
@@ -757,8 +893,8 @@ async function finishFree(round) {
   const guessName = round.pin.country.name;
   // told apart: what the guides say separates the two countries, from either side
   const apart = rightCountry ? [] : [
-    ...Object.values(data[round.code].clues).flatMap((c) => c.dif.filter(([other]) => other === guess).map(([, how]) => ({ kind: 'here', text: `${truth.country}: ${how}` }))),
-    ...Object.values(data[guess]?.clues ?? {}).flatMap((c) => c.dif.filter(([other]) => other === round.code).map(([, how]) => ({ kind: 'not', text: `${guessName}: ${how}` }))),
+    ...apartFrom(guess, round.code).map((text) => ({ kind: 'here', text })),
+    ...apartFrom(round.code, guess).map((text) => ({ kind: 'not', text })),
   ].slice(0, 3);
   const first = [
     slip && card({ family: meta.family, tag: 'You learnt this one', title: data[meta.code].clues[meta.id].t, text: data[meta.code].clues[meta.id].s, look: lookAt(round.spot, meta.id) }),

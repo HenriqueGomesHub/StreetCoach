@@ -87,14 +87,16 @@ test('a meta whose spots are gone leaves the lesson', () => {
 });
 
 test('judging', () => {
-  const regional = { regional: true, regions: ['JA', 'KS'] };
+  const regional = { regional: true, regions: ['JA', 'KS'], seeds: [['p', 0, 0, [], 'BA']] };
   const truth = { code: 'ID', region: 'JA' };
   assert.equal(judge(regional, truth, { code: 'MY', region: 'X', km: 20 }), false);
   assert.equal(judge(regional, truth, { code: 'ID', region: 'JA', km: 400 }), true);
   assert.equal(judge(regional, truth, { code: 'ID', region: 'KS', km: 900 }), true);
   assert.equal(judge(regional, truth, { code: 'ID', region: 'ST', km: 900 }), false);
-  assert.equal(judge(regional, truth, { code: 'ID', region: 'SS', km: 120 }), true);
-  assert.equal(judge({ regional: false, regions: [] }, truth, { code: 'ID', region: 'ST', km: 2000 }), true);
+  // near is not enough: the pin has to be inside a region the clue covers
+  assert.equal(judge(regional, truth, { code: 'ID', region: 'SS', km: 20 }), false);
+  assert.equal(judge(regional, truth, { code: 'ID', region: 'BA', km: 900 }), true);
+  assert.equal(judge({ regional: false, regions: [], seeds: [] }, truth, { code: 'ID', region: 'ST', km: 2000 }), true);
 });
 
 test('a learnt meta missed in free play is due at once, and a missed country recalls its metas', async () => {

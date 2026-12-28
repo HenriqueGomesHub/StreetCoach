@@ -5,7 +5,6 @@ export const LESSON = 5;
 const LESSONS_PER_CHECKPOINT = 3;
 const REVIEW_MIN = 5;
 const REVIEW_MAX = 10;
-const REGION_KM = 150;
 
 export const FAMILY = {
   bollard: 'Bollards', pole: 'Poles', sign: 'Signs', line: 'Road lines', guardrail: 'Guardrails',
@@ -307,13 +306,15 @@ export function found(tutor, key, variation) {
 }
 
 /**
- * A regional meta needs the right region: the same state as the spot, a state the meta names,
- * or a pin within 150 km. Other metas need the right country.
+ * A regional meta needs the pin inside the right region: the region of the spot itself, or another
+ * region the clue covers (one the guide names, or one a verified example stands in). That is the
+ * area shaded on the map, so a pin outside the shading is never counted right, however near.
+ * Other metas need the right country.
  */
 export function judge(meta, truth, guess) {
   if (guess.code !== truth.code) return false;
   if (!meta.regional || !truth.region) return true;
-  return guess.region === truth.region || meta.regions.includes(guess.region) || guess.km <= REGION_KM;
+  return guess.region === truth.region || meta.regions.includes(guess.region) || meta.seeds.some((seed) => seed[4] === guess.region);
 }
 
 /** What the mode screen says comes next, without changing anything. */
