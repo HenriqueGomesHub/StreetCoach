@@ -181,7 +181,14 @@ const handlers = {
   async load() {
     await fresh;
     const { state } = await chrome.storage.local.get('state');
-    const { key, lang, kinds, continents, areaCodes, walk, speech } = await settings();
+    const saved = await settings();
+    // the neural voices arrived after a browser voice may have been picked: they become the choice once,
+    // and whatever is picked from then on is kept
+    if (!saved.speech?.neuralOffered) {
+      saved.speech = { ...DEFAULTS.speech, ...saved.speech, voice: '', neuralOffered: true };
+      await chrome.storage.local.set({ settings: saved });
+    }
+    const { key, lang, kinds, continents, areaCodes, walk, speech } = saved;
     return { state: state ?? emptyState(), lang, hasKey: Boolean(key), prefs: { kinds, continents, areaCodes, walk }, speech: { ...DEFAULTS.speech, ...speech } };
   },
   async save({ state }) {
@@ -195,7 +202,26 @@ const handlers = {
   coach: (message) => coach(message).catch(() => ({ error: 'The coach did not answer' })),
 };
 
+// The neural voice runs in a hidden page of the extension; it is opened the first time it is asked for.
+let opening = null;
+async function voicePage() {
+  if (await chrome.offscreen.hasDocument()) return;
+  opening ??= chrome.offscreen
+    .createDocument({ url: 'speaker.html', reasons: ['WORKERS'], justification: 'Runs the voice model that reads the lesson out loud.' })
+    .finally(() => { opening = null; });
+  await opening;
+}
+handlers.voice = async ({ type, ...request }) => {
+  try {
+    await voicePage();
+    return await chrome.runtime.sendMessage({ ...request, to: 'voice' });
+  } catch (error) {
+    return { error: String(error?.message ?? error) };
+  }
+};
+
 chrome.runtime.onMessage.addListener((message, sender, reply) => {
+  if (message?.to) return false;
   handlers[message.type]?.(message, sender).then(reply);
   return true;
 });

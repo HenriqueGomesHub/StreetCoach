@@ -25249,6 +25249,11 @@ ${o10.prelude.vertexSource}`, define: o10.define }, defaultProjectionData: d10, 
     stop();
   }
   function home() {
+    ask("load").then(async (loaded) => {
+      speech = loaded.speech ?? speech;
+      if ((await voiceFor(loaded.lang))?.neural) neuralReady();
+    }).catch(() => {
+    });
     if (app.round) go(HOME, HOME_LOOK).catch(() => null);
     show();
     setTimeout(show, 1500);
@@ -25379,10 +25384,13 @@ ${o10.prelude.vertexSource}`, define: o10.define }, defaultProjectionData: d10, 
     tour.still?.();
     tour = null;
     speechSynthesis.cancel();
+    sounding?.stop();
     app.$(".caption").hidden = true;
     app.$(".explain").setAttribute("aria-pressed", "false");
     app.main.classList.remove("big");
   }
+  var NEURAL = [["af_heart", "Heart"], ["af_bella", "Bella"], ["af_nicole", "Nicole"], ["af_sarah", "Sarah"], ["am_michael", "Michael"], ["am_fenrir", "Fenrir"], ["am_puck", "Puck"], ["bf_emma", "Emma"], ["bm_george", "George"]].map(([id2, label]) => ({ name: `neural:${id2}`, label, neural: id2, lang: id2[0] === "b" ? "en-GB" : "en-US" }));
+  var neural = (op2, body) => ask("voice", { op: op2, ...body });
   async function voicesFor(lang) {
     let voices = speechSynthesis.getVoices();
     if (!voices.length) {
@@ -25394,14 +25402,77 @@ ${o10.prelude.vertexSource}`, define: o10.define }, defaultProjectionData: d10, 
     }
     const base = lang.slice(0, 2);
     const rank = (v10) => (v10.lang === lang ? 4 : 0) + (/natural|neural|online/i.test(v10.name) ? 8 : /google/i.test(v10.name) ? 3 : 0);
-    return voices.filter((v10) => v10.lang.startsWith(base)).sort((a10, b10) => rank(b10) - rank(a10));
+    return [...base === "en" ? NEURAL : [], ...voices.filter((v10) => v10.lang.startsWith(base)).sort((a10, b10) => rank(b10) - rank(a10))];
   }
   var voiceFor = async (lang) => {
     const voices = await voicesFor(lang);
     return voices.find((v10) => v10.name === speech.voice) ?? voices[0] ?? null;
   };
+  async function neuralReady(live = () => true, tell = () => {
+  }) {
+    const note = (status2) => {
+      document.documentElement.dataset.scVoice = `${status2?.state ?? "none"} ${status2?.device ?? ""} ${status2?.progress ?? ""} ${status2?.error ?? ""}`.trim();
+    };
+    const check = (op2) => within(8e3, neural(op2), { error: "no answer" });
+    let status = await check("warm");
+    while (live() && status && (status.state === "loading" || status.state === "idle")) {
+      note(status);
+      tell(status.progress);
+      await new Promise((done) => setTimeout(done, 700));
+      status = await check("status");
+    }
+    note(status);
+    return status?.state === "ready";
+  }
+  var spoken = /* @__PURE__ */ new Map();
+  var player = null;
+  var sounding = null;
+  function neuralLine(text, voice) {
+    const key = `${voice.neural}|${speech.rate}|${text}`;
+    if (!spoken.has(key)) {
+      const job = neural("make", { text, voice: voice.neural, rate: speech.rate }).then((made) => {
+        if (!made?.pcm) throw new Error(made?.error ?? "no speech");
+        const bytes = Uint8Array.from(atob(made.pcm), (c10) => c10.charCodeAt(0));
+        const pcm = new Int16Array(bytes.buffer);
+        player ??= new AudioContext();
+        const buffer = player.createBuffer(1, pcm.length, made.rate);
+        const samples = buffer.getChannelData(0);
+        for (let i10 = 0; i10 < pcm.length; i10++) samples[i10] = pcm[i10] / 32768;
+        return buffer;
+      });
+      spoken.set(key, job);
+      job.catch(() => spoken.delete(key));
+      if (spoken.size > 60) spoken.delete(spoken.keys().next().value);
+    }
+    return spoken.get(key);
+  }
+  async function sayNeural(text, voice, began) {
+    const buffer = await neuralLine(text, voice);
+    await player.resume();
+    sounding?.stop();
+    const source = player.createBufferSource();
+    const gain = player.createGain();
+    gain.gain.value = speech.volume;
+    source.buffer = buffer;
+    source.connect(gain).connect(player.destination);
+    return new Promise((done) => {
+      const mine = sounding = { stop() {
+        try {
+          source.stop();
+        } catch {
+        }
+      } };
+      source.onended = () => {
+        if (sounding === mine) sounding = null;
+        done();
+      };
+      began();
+      source.start();
+    });
+  }
   function say(text, voice, lang, began = () => {
   }) {
+    if (voice?.neural) return sayNeural(text, voice, began).catch(() => began());
     return new Promise((done) => {
       let shown = false;
       const show2 = () => {
@@ -25535,8 +25606,21 @@ ${alike.join("\n")}` : ""
     const loaded = await ask("load");
     speech = loaded.speech ?? speech;
     const writing = ask("narrate", { facts: tourFacts(round), lang: loaded.lang }).catch(() => null);
-    const voice = await voiceFor(loaded.lang);
-    if (tour !== mine) return;
+    let voice = await voiceFor(loaded.lang);
+    if (voice?.neural) {
+      const ok = await neuralReady(() => tour === mine, (done) => {
+        line.textContent = `Getting the voice ready, ${done}%`;
+        caption.hidden = false;
+      });
+      if (tour !== mine) return;
+      if (!ok) voice = (await voicesFor(loaded.lang)).find((v10) => !v10.neural) ?? null;
+      else caption.hidden = true;
+    }
+    const ahead = (texts) => {
+      if (voice?.neural) for (const text of texts) neuralLine(text, voice).catch(() => {
+      });
+    };
+    ahead(introLines(round, loaded.lang));
     const speak = async (texts) => {
       for (const text of texts) {
         await say(text, voice, loaded.lang, () => {
@@ -25553,6 +25637,7 @@ ${alike.join("\n")}` : ""
     if (tour !== mine) return;
     const written = answer?.reply?.steps?.filter((step) => step?.say);
     const steps = written?.length ? written : plainTour(round);
+    ahead(steps.flatMap((step) => captionLines(step.say)));
     for (const step of steps) {
       showStep(round, step);
       if (!await speak(captionLines(step.say))) return;
@@ -25574,8 +25659,18 @@ ${alike.join("\n")}` : ""
     speech = loaded.speech ?? speech;
     const keep = () => ask("speech", { speech });
     let voices = [];
-    const hear = (voice) => {
+    const hear = async (voice) => {
       speechSynthesis.cancel();
+      sounding?.stop();
+      const now2 = $10(".voice-now b");
+      const name2 = now2.textContent;
+      if (voice?.neural && !await neuralReady(() => !$10(".voices").hidden, (done) => {
+        now2.textContent = `Downloading ${done}%`;
+      })) {
+        now2.textContent = name2;
+        return;
+      }
+      now2.textContent = name2;
       say(loaded.lang.startsWith("pt") ? "\xC9 assim que eu falo." : "This is how I sound.", voice, loaded.lang);
     };
     for (const [name2, input] of [["volume", $10(".volume")], ["rate", $10(".rate")]]) {
@@ -25588,7 +25683,7 @@ ${alike.join("\n")}` : ""
     }
     voices = await voicesFor(loaded.lang);
     const chosen = voices.find((v10) => v10.name === speech.voice) ?? voices[0];
-    const short = (voice) => voice.name.replace(/^Microsoft |^Google /, "").replace(/ - .*$/, "");
+    const short = (voice) => voice.label ?? voice.name.replace(/^Microsoft |^Google /, "").replace(/ - .*$/, "");
     const list2 = $10(".voice-list");
     const now = $10(".voice-now");
     const fold = (shut) => {

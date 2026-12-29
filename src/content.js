@@ -513,6 +513,8 @@ function leave() {
 }
 
 function home() {
+  // the neural voice takes a moment to load, so it starts now and is ready by the first lesson
+  ask('load').then(async (loaded) => { speech = loaded.speech ?? speech; if ((await voiceFor(loaded.lang))?.neural) neuralReady(); }).catch(() => {});
   // back over the valley the session opened on, never the last round's road
   if (app.round) maps.go(HOME, HOME_LOOK).catch(() => null);
   maps.show();
@@ -665,11 +667,16 @@ function stopTour() {
   tour.still?.();
   tour = null;
   speechSynthesis.cancel();
+  sounding?.stop();
   app.$('.caption').hidden = true;
   app.$('.explain').setAttribute('aria-pressed', 'false');
   app.main.classList.remove('big');
 }
-/** Every voice the browser has for a language, the most natural first: neural ones, then Google's, then the rest. */
+// The neural voices that come with the app (English only): far more natural than the browser's own.
+const NEURAL = [['af_heart', 'Heart'], ['af_bella', 'Bella'], ['af_nicole', 'Nicole'], ['af_sarah', 'Sarah'], ['am_michael', 'Michael'], ['am_fenrir', 'Fenrir'], ['am_puck', 'Puck'], ['bf_emma', 'Emma'], ['bm_george', 'George']]
+  .map(([id, label]) => ({ name: `neural:${id}`, label, neural: id, lang: id[0] === 'b' ? 'en-GB' : 'en-US' }));
+const neural = (op, body) => ask('voice', { op, ...body });
+/** Every voice for a language, the most natural first: the app's neural ones, then the browser's own. */
 async function voicesFor(lang) {
   let voices = speechSynthesis.getVoices();
   if (!voices.length) {
@@ -678,15 +685,73 @@ async function voicesFor(lang) {
   }
   const base = lang.slice(0, 2);
   const rank = (v) => (v.lang === lang ? 4 : 0) + (/natural|neural|online/i.test(v.name) ? 8 : /google/i.test(v.name) ? 3 : 0);
-  return voices.filter((v) => v.lang.startsWith(base)).sort((a, b) => rank(b) - rank(a));
+  return [...(base === 'en' ? NEURAL : []), ...voices.filter((v) => v.lang.startsWith(base)).sort((a, b) => rank(b) - rank(a))];
 }
-/** The chosen voice when the browser still has it, otherwise the best one for the language. */
+/** The chosen voice when it is still there, otherwise the best one for the language. */
 const voiceFor = async (lang) => {
   const voices = await voicesFor(lang);
   return voices.find((v) => v.name === speech.voice) ?? voices[0] ?? null;
 };
+/**
+ * Gets the neural voice ready, saying how far the one-time download is. False when this computer
+ * cannot run it, so the caller falls back to a browser voice.
+ */
+async function neuralReady(live = () => true, tell = () => {}) {
+  const note = (status) => { document.documentElement.dataset.scVoice = `${status?.state ?? 'none'} ${status?.device ?? ''} ${status?.progress ?? ''} ${status?.error ?? ''}`.trim(); };
+  // a status that does not come back is a voice that is not there
+  const check = (op) => within(8000, neural(op), { error: 'no answer' });
+  let status = await check('warm');
+  while (live() && status && (status.state === 'loading' || status.state === 'idle')) {
+    note(status);
+    tell(status.progress);
+    await new Promise((done) => setTimeout(done, 700));
+    status = await check('status');
+  }
+  note(status);
+  return status?.state === 'ready';
+}
+// Lines of the neural voice, asked for ahead of time and played from this page.
+const spoken = new Map();
+let player = null;
+let sounding = null;
+function neuralLine(text, voice) {
+  const key = `${voice.neural}|${speech.rate}|${text}`;
+  if (!spoken.has(key)) {
+    const job = neural('make', { text, voice: voice.neural, rate: speech.rate }).then((made) => {
+      if (!made?.pcm) throw new Error(made?.error ?? 'no speech');
+      const bytes = Uint8Array.from(atob(made.pcm), (c) => c.charCodeAt(0));
+      const pcm = new Int16Array(bytes.buffer);
+      player ??= new AudioContext();
+      const buffer = player.createBuffer(1, pcm.length, made.rate);
+      const samples = buffer.getChannelData(0);
+      for (let i = 0; i < pcm.length; i++) samples[i] = pcm[i] / 32768;
+      return buffer;
+    });
+    spoken.set(key, job);
+    job.catch(() => spoken.delete(key));
+    if (spoken.size > 60) spoken.delete(spoken.keys().next().value);
+  }
+  return spoken.get(key);
+}
+async function sayNeural(text, voice, began) {
+  const buffer = await neuralLine(text, voice);
+  await player.resume();
+  sounding?.stop();
+  const source = player.createBufferSource();
+  const gain = player.createGain();
+  gain.gain.value = speech.volume;
+  source.buffer = buffer;
+  source.connect(gain).connect(player.destination);
+  return new Promise((done) => {
+    const mine = (sounding = { stop() { try { source.stop(); } catch {} } });
+    source.onended = () => { if (sounding === mine) sounding = null; done(); };
+    began();
+    source.start();
+  });
+}
 /** Says one line and resolves when it has been said, or when a silent browser would have finished it. */
 function say(text, voice, lang, began = () => {}) {
+  if (voice?.neural) return sayNeural(text, voice, began).catch(() => began());
   return new Promise((done) => {
     // the words go on screen when the voice starts on them, not before
     let shown = false;
@@ -826,8 +891,16 @@ async function explainAloud() {
   speech = loaded.speech ?? speech;
   // the coach starts writing at once; the intro is said meanwhile, so nothing waits in silence
   const writing = ask('narrate', { facts: tourFacts(round), lang: loaded.lang }).catch(() => null);
-  const voice = await voiceFor(loaded.lang);
-  if (tour !== mine) return;
+  let voice = await voiceFor(loaded.lang);
+  if (voice?.neural) {
+    // the first time ever, the voice itself has to be downloaded: say so instead of sitting silent
+    const ok = await neuralReady(() => tour === mine, (done) => { line.textContent = `Getting the voice ready, ${done}%`; caption.hidden = false; });
+    if (tour !== mine) return;
+    if (!ok) voice = (await voicesFor(loaded.lang)).find((v) => !v.neural) ?? null;
+    else caption.hidden = true;
+  }
+  const ahead = (texts) => { if (voice?.neural) for (const text of texts) neuralLine(text, voice).catch(() => {}); };
+  ahead(introLines(round, loaded.lang));
   const speak = async (texts) => {
     for (const text of texts) {
       await say(text, voice, loaded.lang, () => { if (tour !== mine) return; line.textContent = text; caption.hidden = false; });
@@ -840,6 +913,7 @@ async function explainAloud() {
   if (tour !== mine) return;
   const written = answer?.reply?.steps?.filter((step) => step?.say);
   const steps = written?.length ? written : plainTour(round);
+  ahead(steps.flatMap((step) => captionLines(step.say)));
   for (const step of steps) {
     showStep(round, step);
     if (!(await speak(captionLines(step.say)))) return;
@@ -863,7 +937,14 @@ async function voicePanel(open) {
   speech = loaded.speech ?? speech;
   const keep = () => ask('speech', { speech });
   let voices = [];
-  const hear = (voice) => { speechSynthesis.cancel(); say(loaded.lang.startsWith('pt') ? 'É assim que eu falo.' : 'This is how I sound.', voice, loaded.lang); };
+  const hear = async (voice) => {
+    speechSynthesis.cancel();
+    sounding?.stop();
+    const now = $('.voice-now b');
+    const name = now.textContent;
+    if (voice?.neural && !(await neuralReady(() => !$('.voices').hidden, (done) => { now.textContent = `Downloading ${done}%`; }))) { now.textContent = name; return; }
+    now.textContent = name;
+    say(loaded.lang.startsWith('pt') ? 'É assim que eu falo.' : 'This is how I sound.', voice, loaded.lang); };
   for (const [name, input] of [['volume', $('.volume')], ['rate', $('.rate')]]) {
     input.value = speech[name];
     input.onchange = () => {
@@ -874,7 +955,7 @@ async function voicePanel(open) {
   }
   voices = await voicesFor(loaded.lang);
   const chosen = voices.find((v) => v.name === speech.voice) ?? voices[0];
-  const short = (voice) => voice.name.replace(/^Microsoft |^Google /, '').replace(/ - .*$/, '');
+  const short = (voice) => voice.label ?? voice.name.replace(/^Microsoft |^Google /, '').replace(/ - .*$/, '');
   const list = $('.voice-list');
   const now = $('.voice-now');
   const fold = (shut) => { list.hidden = shut; now.setAttribute('aria-expanded', !shut); };

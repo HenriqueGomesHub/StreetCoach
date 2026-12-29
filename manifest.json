@@ -1,15 +1,16 @@
 {
   "manifest_version": 3,
   "name": "Street Coach",
-  "version": "0.10.3",
+  "version": "0.11.2",
   "description": "No-move country practice with a coach, on Google Maps Street View.",
   "minimum_chrome_version": "111",
   "icons": { "128": "icon.png" },
   "action": { "default_title": "Start or stop Street Coach" },
   "background": { "service_worker": "bg.js" },
   "options_ui": { "page": "options.html", "open_in_tab": true },
-  "permissions": ["storage"],
-  "host_permissions": ["https://api.anthropic.com/*"],
+  "permissions": ["storage", "offscreen"],
+  "content_security_policy": { "extension_pages": "script-src 'self' 'wasm-unsafe-eval'; object-src 'self'" },
+  "host_permissions": ["https://api.anthropic.com/*", "https://huggingface.co/*", "https://*.hf.co/*"],
   "content_scripts": [
     { "matches": ["https://www.google.com/maps*"], "js": ["page.js"], "run_at": "document_start", "world": "MAIN" },
     { "matches": ["https://www.google.com/maps*"], "js": ["content.js"], "run_at": "document_idle" }
