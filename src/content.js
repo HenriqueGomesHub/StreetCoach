@@ -131,6 +131,12 @@ async function build() {
   $('.tutor').onclick = () => run(() => start('tutor'));
   $('.free').onclick = () => run(() => start('free'));
   $('.review').onclick = () => run(() => start('review'));
+  $('.explain').onclick = () => run(explainAloud);
+  // a hand on the view takes it over from the look-around
+  $('.look').addEventListener('pointerdown', () => { if (tour?.still) { tour.still(); tour.still = null; } });
+  $('.voice-open').onclick = () => voicePanel($('.voices').hidden);
+  // a click anywhere else puts the voice panel away
+  shadow.addEventListener('pointerdown', (e) => { if (!$('.voices').hidden && !e.composedPath().includes($('.speak'))) voicePanel(false); });
   $('.drill').onclick = () => run(() => start('drill'));
   const spin = () => {
     const h = a.on && maps.heading();
@@ -166,6 +172,8 @@ function grow(area) {
 }
 
 const screen = (name) => {
+  // leaving the lesson by any road ends its walkthrough
+  if (!/^teach/.test(name)) stopTour();
   const kept = ['tucked', 'chatting'].filter((flag) => app.main.classList.contains(flag) && /^(play|teach|done)/.test(name));
   app.main.className = [name, ...kept].join(' ');
   // an answer about the last view does not belong to the next one
@@ -613,7 +621,8 @@ async function teach(lesson) {
   if (!spot) return skip(meta ?? { key: lesson.keys[lesson.at] });
   const [, lat, lng] = spot;
   const at = place(meta.code, lat, lng);
-  app.round = { kind: 'teach', meta, spot };
+  stopTour();
+  app.round = { kind: 'teach', meta, spot, at, look: lookAt(spot, meta.id) };
   bar(lesson.title, lesson.keys.map((_, i) => (i <= lesson.at ? 'on' : '')));
   const clue = app.data[meta.code].clues[meta.id];
   const look = lookAt(spot, meta.id);
@@ -643,6 +652,251 @@ async function teach(lesson) {
   app.map(onMap(meta, spot));
   mark(look.tight ? look : null);
   screen('teach');
+}
+
+// ---------------------------------------------------------------- the clue, explained out loud
+
+/** The walkthrough in hand, if one is playing; stopping it is replacing it. */
+let tour = null;
+/** The voice it speaks in: chosen from the lesson, kept with the settings. */
+let speech = { voice: '', volume: 1, rate: 1 };
+function stopTour() {
+  if (!tour) return;
+  tour.still?.();
+  tour = null;
+  speechSynthesis.cancel();
+  app.$('.caption').hidden = true;
+  app.$('.explain').setAttribute('aria-pressed', 'false');
+  app.main.classList.remove('big');
+}
+/** Every voice the browser has for a language, the most natural first: neural ones, then Google's, then the rest. */
+async function voicesFor(lang) {
+  let voices = speechSynthesis.getVoices();
+  if (!voices.length) {
+    await new Promise((done) => { speechSynthesis.addEventListener('voiceschanged', done, { once: true }); setTimeout(done, 1200); });
+    voices = speechSynthesis.getVoices();
+  }
+  const base = lang.slice(0, 2);
+  const rank = (v) => (v.lang === lang ? 4 : 0) + (/natural|neural|online/i.test(v.name) ? 8 : /google/i.test(v.name) ? 3 : 0);
+  return voices.filter((v) => v.lang.startsWith(base)).sort((a, b) => rank(b) - rank(a));
+}
+/** The chosen voice when the browser still has it, otherwise the best one for the language. */
+const voiceFor = async (lang) => {
+  const voices = await voicesFor(lang);
+  return voices.find((v) => v.name === speech.voice) ?? voices[0] ?? null;
+};
+/** Says one line and resolves when it has been said, or when a silent browser would have finished it. */
+function say(text, voice, lang, began = () => {}) {
+  return new Promise((done) => {
+    // the words go on screen when the voice starts on them, not before
+    let shown = false;
+    const show = () => { if (!shown) { shown = true; began(); } };
+    const late = setTimeout(show, 700);
+    const line = new SpeechSynthesisUtterance(text);
+    Object.assign(line, { voice, lang: voice?.lang ?? lang, rate: speech.rate, pitch: 1, volume: speech.volume });
+    const start = Date.now();
+    const limit = setTimeout(done, 2500 + text.length * 90);
+    // a line that "ends" at once was never spoken: it stays up for as long as reading it takes
+    line.onstart = show;
+    line.onend = line.onerror = () => { clearTimeout(limit); clearTimeout(late); show(); setTimeout(done, Date.now() - start < 400 ? 600 + text.length * 55 : 0); };
+    say.keep = line; // Chrome drops a line that nothing holds on to
+    speechSynthesis.speak(line);
+  });
+}
+/**
+ * What is said, cut into lines short enough to sit on one row of the screen: sentence by
+ * sentence, and a long sentence at its commas, so each cut falls where the voice pauses anyway.
+ */
+function captionLines(text, most = 62) {
+  const out = [];
+  for (const sentence of text.split(/(?<=[.!?])\s+/).filter(Boolean)) {
+    let line = '';
+    for (const part of sentence.split(/(?<=[,;:])\s+/)) {
+      if (line && (line + ' ' + part).length > most) { out.push(line); line = part; } else line = line ? `${line} ${part}` : part;
+    }
+    // no comma to cut at: the nearest space to the middle
+    while (line.length > most + 14) {
+      const cut = line.lastIndexOf(' ', Math.ceil(line.length / 2) + 6);
+      if (cut < 12) break;
+      out.push(line.slice(0, cut));
+      line = line.slice(cut + 1);
+    }
+    out.push(line);
+  }
+  return out;
+}
+/** What the walkthrough may say: the clue, where it holds, and what the guide sets against it. */
+function tourFacts(round) {
+  const { meta, at } = round;
+  const clues = app.data[meta.code].clues;
+  const clue = clues[meta.id];
+  const regions = reach(meta).map((r) => r.name);
+  const others = app.metas.filter((m) => m.code === meta.code && m.key !== meta.key && m.regional && m.family === meta.family).slice(0, 4)
+    .map((m) => `${reach(m).map((r) => r.name).join(', ') || 'elsewhere'}: ${clues[m.id].t}`);
+  const alike = clue.dif.slice(0, 2).map(([other, how]) => `${app.data[other]?.name ?? other}: ${how}`);
+  return [
+    `COUNTRY: ${at.country}`,
+    `THE PICTURE IS IN: ${at.regionName || 'unknown region'}`,
+    `CLUE (${FAMILY[clue.f] ?? 'clue'}): ${clue.t}`,
+    `IS THE CLUE ONE THING TO POINT AT: ${round.look.tight ? 'yes, the view can zoom on it' : 'no, it is about the place in general'}`,
+    `WHAT THE GUIDE SAYS: ${clue.s}`,
+    `WHERE IT HOLDS: ${!meta.regional ? `all over ${at.country}` : regions.length ? `only in ${regions.join(', ')}` : `only in this part of ${at.country}`}`,
+    others.length ? `OTHER REGIONS, SAME KIND OF CLUE:\n${others.join('\n')}` : '',
+    alike.length ? `LOOKALIKES:\n${alike.join('\n')}` : '',
+  ].filter(Boolean).join('\n');
+}
+/** Without a coach, the guide's own sentences are read out in the same order. */
+function plainTour(round) {
+  const { meta, at } = round;
+  const clue = app.data[meta.code].clues[meta.id];
+  const regions = reach(meta).map((r) => r.name);
+  const lines = clue.s.split(/(?<=[.!?])\s+/).filter(Boolean);
+  const view = round.look.tight ? 'clue' : 'around';
+  return [
+    { say: `Look at this. ${clue.t.replace(':', ',')}.`, show: view },
+    ...lines.slice(0, 3).map((line) => ({ say: line, show: view })),
+    { say: !meta.regional ? `You can find it all over ${at.country}.` : regions.length ? `You only find it in ${regions.join(', ')}.` : `You only find it in this part of ${at.country}.`, show: 'region' },
+    at.regionName ? { say: `This picture is in ${at.regionName}.`, show: 'country' } : null,
+  ].filter(Boolean);
+}
+/** The regions a step names as other places, found by name among the country's own. */
+function namedRegions(code, names = []) {
+  const plain = (name) => name.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/\b(departamento?|department|province|provincia|region|oblast|state|county|prefecture)\b/g, '').replace(/[^a-z0-9]+/g, ' ').trim();
+  const wanted = new Set(names.map(plain).filter(Boolean));
+  return (app.regions[code] ?? []).filter((r) => wanted.has(plain(r.name))).map((r) => r.code);
+}
+/**
+ * Each step shows what is being talked about: the clue in the picture, a slow look around the
+ * place, its regions on the map, or the whole country, with any other places it names in red.
+ * A step that shows what the last one showed changes nothing, so nothing flickers between lines.
+ */
+function showStep(round, step) {
+  const { meta, spot, look } = round;
+  const red = namedRegions(meta.code, step.not);
+  // naming other places is a thing for the map, whatever the step asked to show
+  const show = red.length && !['region', 'country'].includes(step.show) ? 'region' : step.show === 'clue' && !look.tight ? 'around' : step.show;
+  const key = `${show}|${red.join(',')}`;
+  if (tour.shown === key) return;
+  const onMapBefore = /^(region|country)/.test(tour.shown ?? '');
+  tour.shown = key;
+  tour.still?.();
+  tour.still = null;
+  if (show === 'region' || show === 'country') {
+    mark(null);
+    app.main.classList.add('big');
+    const whole = onMap(meta, spot);
+    // already open: the map glides to the new frame instead of jumping
+    app.map({ ...whole, box: show === 'country' || !meta.regional ? whole.box : null, other: areaOf(meta.code, red), glide: onMapBefore ? 700 : 0 });
+    return;
+  }
+  app.main.classList.remove('big');
+  app.$('.viewing').hidden = true;
+  const mine = tour;
+  const live = () => tour === mine && mine.shown === key;
+  mark(null);
+  // the view is turned and zoomed by hand, as a player would: loading the place again would blink
+  if (show === 'around') {
+    maps.zoomTo(78, live).then(() => { if (live()) mine.still = maps.sweep(); });
+  } else {
+    faceClue(spot, look, Math.min(look.fov, 50), live).then(() => { if (live()) mark(look.tight ? look : null); });
+  }
+}
+/** Brings the view back onto the clue without a reload; only when that fails is the place loaded again. */
+async function faceClue(spot, look, fov, live = () => true) {
+  if (await maps.turnTo(look.heading, live)) return maps.zoomTo(fov, live);
+  if (live()) await maps.go(spot, { ...look, fov });
+}
+/** The first words, said at once while the coach writes the rest: which lesson this is. */
+function introLines(round, lang) {
+  const { at } = round;
+  return lang.startsWith('pt')
+    ? [`Esta é uma aula sobre ${at.country}${at.regionName ? `, na região de ${at.regionName}` : ''}.`]
+    : [`This is a ${at.country} lesson${at.regionName ? `, in ${at.regionName}` : ''}.`];
+}
+/** Plays the walkthrough of the lesson on screen; pressed again, it stops. Nothing here starts by itself. */
+async function explainAloud() {
+  const round = app.round;
+  if (tour) return stopTour();
+  if (round?.kind !== 'teach') return;
+  const mine = (tour = { shown: null, still: null });
+  app.$('.explain').setAttribute('aria-pressed', 'true');
+  const caption = app.$('.caption');
+  const line = caption.querySelector('p');
+  const loaded = await ask('load');
+  speech = loaded.speech ?? speech;
+  // the coach starts writing at once; the intro is said meanwhile, so nothing waits in silence
+  const writing = ask('narrate', { facts: tourFacts(round), lang: loaded.lang }).catch(() => null);
+  const voice = await voiceFor(loaded.lang);
+  if (tour !== mine) return;
+  const speak = async (texts) => {
+    for (const text of texts) {
+      await say(text, voice, loaded.lang, () => { if (tour !== mine) return; line.textContent = text; caption.hidden = false; });
+      if (tour !== mine) return false;
+    }
+    return true;
+  };
+  if (!(await speak(introLines(round, loaded.lang)))) return;
+  const answer = await writing;
+  if (tour !== mine) return;
+  const written = answer?.reply?.steps?.filter((step) => step?.say);
+  const steps = written?.length ? written : plainTour(round);
+  for (const step of steps) {
+    showStep(round, step);
+    if (!(await speak(captionLines(step.say)))) return;
+    await new Promise((done) => setTimeout(done, 300));
+    if (tour !== mine) return;
+  }
+  // back to the lesson as it was, to read at leisure
+  stopTour();
+  await faceClue(round.spot, round.look, round.look.fov);
+  mark(round.look.tight ? round.look : null);
+  app.map(onMap(round.meta, round.spot));
+}
+/** The voice panel on the speaker: every voice for the language, with volume and speed. A pick is heard at once. */
+async function voicePanel(open) {
+  const $ = app.$;
+  $('.speak').classList.toggle('open', open);
+  $('.voice-open').setAttribute('aria-expanded', open);
+  $('.voices').hidden = !open;
+  if (!open) return;
+  const loaded = await ask('load');
+  speech = loaded.speech ?? speech;
+  const keep = () => ask('speech', { speech });
+  let voices = [];
+  const hear = (voice) => { speechSynthesis.cancel(); say(loaded.lang.startsWith('pt') ? 'É assim que eu falo.' : 'This is how I sound.', voice, loaded.lang); };
+  for (const [name, input] of [['volume', $('.volume')], ['rate', $('.rate')]]) {
+    input.value = speech[name];
+    input.onchange = () => {
+      speech = { ...speech, [name]: Number(input.value) };
+      keep();
+      hear(voices.find((v) => v.name === speech.voice) ?? voices[0]);
+    };
+  }
+  voices = await voicesFor(loaded.lang);
+  const chosen = voices.find((v) => v.name === speech.voice) ?? voices[0];
+  const short = (voice) => voice.name.replace(/^Microsoft |^Google /, '').replace(/ - .*$/, '');
+  const list = $('.voice-list');
+  const now = $('.voice-now');
+  const fold = (shut) => { list.hidden = shut; now.setAttribute('aria-expanded', !shut); };
+  fold(true);
+  now.querySelector('b').textContent = chosen ? short(chosen) : 'None';
+  now.onclick = () => fold(!list.hidden);
+  list.replaceChildren(...(voices.length ? voices.map((voice) => {
+    const item = el('button');
+    item.append(el('span', '', short(voice)));
+    item.title = voice.name;
+    item.setAttribute('role', 'option');
+    item.setAttribute('aria-selected', voice === chosen);
+    item.onclick = () => {
+      speech = { ...speech, voice: voice.name };
+      for (const other of list.children) other.setAttribute('aria-selected', other === item);
+      now.querySelector('b').textContent = short(voice);
+      fold(true);
+      keep();
+      hear(voice);
+    };
+    return item;
+  }) : [el('p', '', 'This browser has no voice for this language')]));
 }
 
 /**

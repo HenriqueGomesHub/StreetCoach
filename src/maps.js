@@ -175,6 +175,102 @@ export function watch(lost) {
 }
 
 /** Passes drags and zoom from our shield to Street View. A plain click is dropped: no moving. */
+// While the app holds a drag of its own on the view, the player's real mouse must not reach Maps:
+// Maps would take every move of it as part of that drag and the picture would jump after the pointer.
+// (the page's own script does the stopping, since it is on the page before Maps is; this only raises the flag)
+const holding = (on) => { if (on) root.dataset.scHeld = '1'; else delete root.dataset.scHeld; };
+
+/** A drag of the app's own along the middle of the view: `by(pixels)` moves it, `end()` lets go. */
+let current = null;
+function hold() {
+  current?.end(); // one hand on the view at a time
+  const target = canvas;
+  if (!target) return null;
+  const box = target.getBoundingClientRect();
+  const y = box.top + box.height * 0.5;
+  let x = box.left + box.width * 0.5;
+  const send = (type, buttons) =>
+    target.dispatchEvent(new MouseEvent(type, { bubbles: true, cancelable: true, composed: true, button: 0, detail: 1, clientX: x, clientY: y, screenX: x, screenY: y, buttons }));
+  send('mousedown', 1);
+  holding(true);
+  const drag = {
+    live: true,
+    by(pixels) { if (!drag.live) return; x += pixels; send('mousemove', 1); },
+    end() {
+      if (!drag.live) return;
+      drag.live = false;
+      current = null;
+      holding(false);
+      send('mouseup', 0);
+    },
+  };
+  return (current = drag);
+}
+
+/**
+ * Turns the view slowly until the returned function is called. It eases into its speed, and the
+ * picture itself stays where it is: only the direction changes.
+ */
+export function sweep(pixelsPerSecond = 80) {
+  const drag = hold();
+  if (!drag) return () => {};
+  const began = performance.now();
+  let last = began;
+  let frame = requestAnimationFrame(function step(now) {
+    const ease = Math.min(1, (now - began) / 1500);
+    drag.by(-((now - last) / 1000) * pixelsPerSecond * ease * ease);
+    last = now;
+    frame = requestAnimationFrame(step);
+  });
+  return () => {
+    cancelAnimationFrame(frame);
+    drag.end();
+  };
+}
+
+/**
+ * Turns the view to a heading the way a hand would, fast when far and slowing as it arrives,
+ * steering by the compass. Resolves false when it could not get there, or when `live()` says stop.
+ */
+export function turnTo(wanted, live = () => true) {
+  return new Promise((done) => {
+    const off = () => { const now = heading(); return now === null ? null : ((wanted - now + 540) % 360) - 180; };
+    const first = off();
+    if (first === null) return done(false);
+    if (Math.abs(first) < 1) return done(true);
+    const drag = hold();
+    if (!drag) return done(false);
+    const began = performance.now();
+    let last = began;
+    requestAnimationFrame(function step(now) {
+      const left = off();
+      const finish = (ok) => { drag.end(); done(ok); };
+      if (!drag.live) return done(false);
+      if (!live() || left === null || now - began > 4000) return finish(false);
+      if (Math.abs(left) < 1) return finish(true);
+      const speed = Math.min(1400, Math.max(30, Math.abs(left) * 26)) * Math.min(1, (now - began) / 400 + 0.2);
+      drag.by(-Math.sign(left) * speed * ((now - last) / 1000));
+      last = now;
+      requestAnimationFrame(step);
+    });
+  });
+}
+
+/** Zooms the view in or out to about a field of view, a wheel notch at a time, never past the widest. */
+export async function zoomTo(fov, live = () => true) {
+  const box = canvas?.getBoundingClientRect();
+  if (!box) return;
+  const shown = () => Number(root.dataset.scFov || WIDEST);
+  for (let notch = 0; notch < 6 && live(); notch++) {
+    const now = shown();
+    const out = now < fov - 6 && now < WIDEST;
+    const closer = now > fov + 10;
+    if (!out && !closer) return;
+    canvas.dispatchEvent(new WheelEvent('wheel', { bubbles: true, cancelable: true, clientX: box.left + box.width / 2, clientY: box.top + box.height / 2, deltaY: out ? STEP : -STEP }));
+    await sleep(380);
+  }
+}
+
 export function control(shield) {
   const send = (type, e, extra) =>
     canvas?.dispatchEvent(

@@ -8,7 +8,7 @@
   var ENTRY = `https://www.google.com/maps/@${HOME[1]},${HOME[2]},3a,${HOME_LOOK.fov}y,${HOME_LOOK.heading}h,${90 + HOME_LOOK.pitch}t/data=!3m6!1e1!3m4!1s${HOME[0]}!2e0!7i13312!8i6656?hl=en#street-coach`;
 
   // src/bg.js
-  var DEFAULTS = { key: "", lang: "en-US", kinds: {}, continents: [], areaCodes: false, walk: true };
+  var DEFAULTS = { key: "", lang: "en-US", kinds: {}, continents: [], areaCodes: false, walk: true, speech: { voice: "", volume: 1, rate: 1 } };
   chrome.storage.local.setAccessLevel({ accessLevel: "TRUSTED_CONTEXTS" });
   var settings = async () => ({ ...DEFAULTS, ...(await chrome.storage.local.get("settings")).settings });
   async function updated() {
@@ -109,6 +109,29 @@ CLUE: ${clue}
 
 THE POINT THEY CLICKED: ${text}`);
   }
+  var NARRATE = `You are Atlas, the voice of a GeoGuessr tutor. The player pressed the speaker on one clue because the written guide is hard to follow. Write what you will SAY out loud while the app shows things.
+It is read by a text-to-speech voice and shown one short line at a time, so write for the ear: everyday words, the way a patient friend explains. Every sentence is short: at most 12 words. No abbreviations, no symbols, no brackets, no lists, no "e.g.". Say numbers and road names the way they are spoken. The first time a piece of jargon comes up (bollard, camera generation, snorkel, coverage, and so on), say what it is in a few words.
+The app has already said out loud which country and region this lesson is in: do not open by repeating that, start straight on the clue.
+Use only the FACTS. Never add a fact about the place, the region or the country that the FACTS do not state. General knowledge of what a thing is (what a bollard is, what the Google car is) is fine.
+Write in the LANGUAGE given. Keep place names exactly as the FACTS spell them.
+
+Give 4 to 7 steps. Each step is one to three short sentences and names what the app shows while you say it:
+- "clue": the view turns and zooms to the clue in the picture. Use it when the clue is one thing to point at (a pole, a sign, the car, a plant) and you say what to look at or how to recognise it.
+- "around": the view slowly looks around the place. Use it when what you say is about the place in general (soil, hills, fields, the kind of road, the vegetation overall), and when you describe what OTHER places have that this one does not, so the player can check it is missing here.
+- "region": the map opens, zoomed on the highlighted region or regions where the clue holds. Use it when you say where it holds, and name the region the picture is in.
+- "country": the map shows the whole country, so the player sees where that region sits. At most once, right after "region".
+Whenever a step names other regions as places it is NOT, or as places that look different, list them in "not", spelled exactly as in the FACTS: the map marks them in red. Leave "not" empty otherwise.
+Order: what to look at, how to recognise it, where it holds, how it differs from the rest (only if the FACTS say), and last one short rule to remember.
+
+Reply with JSON only: {"steps": [{"say": string, "show": "clue" | "around" | "region" | "country", "not": [region names]}]}`;
+  async function narrate({ facts, lang }) {
+    const { key } = await settings();
+    if (!key) return { error: "no key" };
+    return claude(key, "claude-sonnet-5-6", NARRATE, `LANGUAGE: ${lang === "pt-BR" ? "Brazilian Portuguese" : "English"}
+
+FACTS
+${facts}`);
+  }
   var CHAT = `You are the coach inside a GeoGuessr practice app, talking with a strong player (Master rank) who trains region-guessing. Be direct and concrete, like a good teammate. Answer in at most 90 words, plain text, no markdown, no lists unless asked.
 You cannot see the image. You know only the ROUND notes and the FACTS given with each question, plus general GeoGuessr knowledge. If the player asks about something visible that is not in the facts, say you cannot see it and tell them to mark it with the camera button so you can look.
 If the ROUND says it is still being played, never name or hint at the country, region or place, and do not confirm guesses: help with how to reason instead.
@@ -128,6 +151,7 @@ QUESTION: ${m.text}` : m.text }));
   var safely = (run) => (message) => run(message).catch((error) => ({ error: String(error.message ?? error) }));
   var handlers = {
     point: safely(point),
+    narrate: safely(narrate),
     chat: safely(chat),
     look: (message) => look(message).catch((error) => ({ error: String(error.message ?? error) })),
     async resume() {
@@ -144,11 +168,16 @@ QUESTION: ${m.text}` : m.text }));
       await chrome.tabs.update(sender.tab.id, { url: ENTRY });
       return {};
     },
+    /** The voice the walkthrough speaks in, chosen from the lesson itself. */
+    async speech({ speech }) {
+      await chrome.storage.local.set({ settings: { ...await settings(), speech } });
+      return {};
+    },
     async load() {
       await fresh;
       const { state } = await chrome.storage.local.get("state");
-      const { key, lang, kinds, continents, areaCodes, walk } = await settings();
-      return { state: state ?? emptyState(), lang, hasKey: Boolean(key), prefs: { kinds, continents, areaCodes, walk } };
+      const { key, lang, kinds, continents, areaCodes, walk, speech } = await settings();
+      return { state: state ?? emptyState(), lang, hasKey: Boolean(key), prefs: { kinds, continents, areaCodes, walk }, speech: { ...DEFAULTS.speech, ...speech } };
     },
     async save({ state }) {
       await chrome.storage.local.set({ state });

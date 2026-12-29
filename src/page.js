@@ -2,6 +2,12 @@
 const root = document.documentElement;
 const on = () => root.dataset.sc === 'on';
 
+// While the app turns the view with a drag of its own, the player's real mouse must not reach Maps,
+// or Maps takes every move of it as part of that drag and the picture jumps after the pointer.
+// This script is on the page before Maps is, so its listeners are heard first.
+for (const type of ['mousemove', 'pointermove', 'mouseup', 'pointerup'])
+  addEventListener(type, (e) => { if ('scHeld' in root.dataset && e.isTrusted) e.stopImmediatePropagation(); }, true);
+
 // A page opened for a session. Maps may draw Street View with a newer WebGL 2 engine that mixes
 // labels and photo together; without WebGL 2 it stays on the classic one handled below.
 if (location.hash === '#street-coach') {

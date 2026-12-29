@@ -2,6 +2,10 @@
   // src/page.js
   var root = document.documentElement;
   var on = () => root.dataset.sc === "on";
+  for (const type of ["mousemove", "pointermove", "mouseup", "pointerup"])
+    addEventListener(type, (e) => {
+      if ("scHeld" in root.dataset && e.isTrusted) e.stopImmediatePropagation();
+    }, true);
   if (location.hash === "#street-coach") {
     root.dataset.scSession = "";
     for (const Canvas of [HTMLCanvasElement, OffscreenCanvas]) {

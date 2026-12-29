@@ -41,11 +41,11 @@ export function guessMap(container, workerUrl, onPin, onTap) {
     map.getSource(source)?.setData(geometry ? { type: 'Feature', properties: {}, geometry } : EMPTY);
   // what the map is framed on; the frame follows the map's size (hover, result panel) until the player moves the map
   let framed = null;
-  const frame = () => framed && map.fitBounds(framed.bounds, { padding: 24, maxZoom: framed.maxZoom, duration: 0 });
-  const fit = (bounds, maxZoom) => {
+  const frame = (duration = 0) => framed && map.fitBounds(framed.bounds, { padding: 24, maxZoom: framed.maxZoom, duration });
+  const fit = (bounds, maxZoom, duration = 0) => {
     framed = { bounds, maxZoom };
     map.resize();
-    frame();
+    frame(duration);
   };
   new ResizeObserver(() => {
     map.resize();
@@ -63,6 +63,10 @@ export function guessMap(container, workerUrl, onPin, onTap) {
   map.on('style.load', () => {
     map.addSource('area', { type: 'geojson', data: EMPTY });
     map.addSource('line', { type: 'geojson', data: EMPTY });
+    // places a lesson sets against the clue's own: red beside the blue
+    map.addSource('other', { type: 'geojson', data: EMPTY });
+    map.addLayer({ id: 'other', type: 'fill', source: 'other', paint: { 'fill-color': '#e5484d', 'fill-opacity': 0.3 } }, 'countries');
+    map.addLayer({ id: 'other-edge', type: 'line', source: 'other', paint: { 'line-color': '#c62a2f', 'line-width': 1.5 } });
     map.addLayer({ id: 'area', type: 'fill', source: 'area', paint: { 'fill-color': '#2f6fed', 'fill-opacity': 0.25 } }, 'countries');
     map.addLayer({ id: 'area-edge', type: 'line', source: 'area', paint: { 'line-color': '#1f4fc4', 'line-width': 1.5 } });
     map.addLayer({ id: 'line', type: 'line', source: 'line', paint: { 'line-color': '#202124', 'line-width': 2, 'line-dasharray': [2, 2] } });
@@ -82,21 +86,24 @@ export function guessMap(container, workerUrl, onPin, onTap) {
       truth.remove();
       draw('line');
       draw('area');
+      draw('other');
       // a lesson about one country opens on that whole country, never on the last answer
       if (box) fit(new LngLatBounds(box[0], box[1]), 6.5);
       else { framed = null; map.jumpTo(START); }
     },
     /** A lesson card: the whole country, with the region the meta belongs to filled in. */
-    teach({ latLng: [lat, lng], area, box, labels = [] }) {
+    teach({ latLng: [lat, lng], area, box, labels = [], other = [], glide = 0 }) {
       locked = true;
       name(labels);
       guess.remove();
       draw('line');
       draw('area', area.length ? { type: 'MultiPolygon', coordinates: area } : null);
+      draw('other', other.length ? { type: 'MultiPolygon', coordinates: other } : null);
       truth.setLngLat([lng, lat]).addTo(map);
       const bounds = boundsOf(area).extend([lng, lat]);
+      if (other.length) bounds.extend(boundsOf(other));
       if (box) bounds.extend(box[0]).extend(box[1]);
-      fit(bounds, 6.5);
+      fit(bounds, 6.5, glide);
     },
     reveal({ guess: [guessLat, guessLng], latLng: [lat, lng], area = [] }) {
       locked = true;
@@ -106,6 +113,7 @@ export function guessMap(container, workerUrl, onPin, onTap) {
       const near = lng + Math.round((from.lng - lng) / 360) * 360;
       truth.setLngLat([near, lat]).addTo(map);
       draw('line', { type: 'LineString', coordinates: [[from.lng, from.lat], [near, lat]] });
+      draw('other');
       draw('area', area.length ? { type: 'MultiPolygon', coordinates: area } : null);
       fit(new LngLatBounds().extend(from).extend([near, lat]), 8);
     },

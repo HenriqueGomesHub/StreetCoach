@@ -38,6 +38,8 @@ form.onchange = async () => {
   const ticked = [...f.continents].filter((box) => box.checked).map((box) => box.value);
   await chrome.storage.local.set({
     settings: {
+      // the voice is chosen in the lesson, not here: it is carried over untouched
+      ...(await chrome.storage.local.get('settings')).settings,
       key: f.key.value.trim(), lang: f.lang.value,
       kinds: Object.fromEntries(Object.keys(KINDS).map((name) => [name, Number(f[name].value)])),
       continents: ticked.length === f.continents.length ? [] : ticked,

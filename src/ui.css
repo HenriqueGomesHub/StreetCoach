@@ -262,6 +262,48 @@ h1 { font: 600 20px/28px var(--head); text-wrap: balance; }
 /* asking about a part of the view belongs to the feedback, not to the lesson */
 .snap { display: flex; align-items: center; gap: 8px; width: auto; padding: 0 14px 0 12px; margin-left: 4px; border-radius: 12px; background: var(--card); box-shadow: inset 0 0 0 1px rgb(255 255 255 / 0.08); color: var(--ink); }
 .teach .snap { display: none; }
+/* the spoken walkthrough: asked for with one icon, never started by itself. Its name and its
+   settings only show when the pointer is on it. */
+.speak { position: relative; display: none; flex: none; align-items: center; margin-left: 4px; border-radius: 12px; background: var(--card); box-shadow: inset 0 0 0 1px rgb(255 255 255 / 0.08); transition: background-color 0.2s ease, box-shadow 0.2s ease; }
+.teach .speak { display: flex; }
+.speak:has(.explain[aria-pressed='true']) { background: rgb(156 195 255 / 0.16); box-shadow: inset 0 0 0 1px var(--accent); }
+.speak svg { flex: none; width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
+.explain { display: flex; align-items: center; height: 44px; padding: 0 12px; background: none; color: var(--ink); font-weight: 500; }
+.explain[aria-pressed='true'] { color: var(--accent); }
+/* the label and the settings live inside the box: on hover the box widens and Next gives up the room */
+.explain span { max-width: 0; overflow: hidden; opacity: 0; transition: max-width 0.28s var(--ease), margin 0.28s var(--ease), opacity 0.2s ease; }
+.voice-open { display: grid; place-items: center; width: 0; height: 44px; padding: 0; overflow: hidden; background: none; color: var(--muted); opacity: 0; transition: width 0.28s var(--ease), opacity 0.2s ease, color 0.16s ease; }
+.speak:hover .explain span, .speak:has(:focus-visible) .explain span, .speak.open .explain span { max-width: 80px; margin-left: 8px; opacity: 1; }
+.speak:hover .voice-open, .speak:has(:focus-visible) .voice-open, .speak.open .voice-open { width: 40px; opacity: 1; }
+.voice-open:hover, .speak.open .voice-open { color: #fff; }
+/* a short line between the two, clear of the box's edges */
+.speak .sep { flex: none; width: 1px; height: 20px; background: rgb(255 255 255 / 0.16); opacity: 0; transition: opacity 0.2s ease; }
+.speak:hover .sep, .speak:has(:focus-visible) .sep, .speak.open .sep { opacity: 1; }
+.voices { position: absolute; right: 0; bottom: calc(100% + 12px); z-index: 4; display: grid; gap: 12px; width: 296px; padding: 16px 8px; border-radius: 16px; animation: in 0.16s ease; }
+.voice-pick { position: relative; display: grid; grid-template-columns: 64px 1fr; align-items: center; gap: 12px; padding: 0 8px; color: var(--muted); }
+.voice-now { display: flex; align-items: center; justify-content: space-between; gap: 8px; min-width: 0; height: 40px; padding: 0 8px 0 12px; border-radius: 10px; background: var(--card); box-shadow: inset 0 0 0 1px rgb(255 255 255 / 0.08); color: var(--ink); font-weight: 500; text-align: left; transition: background-color 0.16s ease; }
+.voice-now:hover, .voice-now[aria-expanded='true'] { background: rgb(255 255 255 / 0.12); }
+.voice-now b { overflow: hidden; font-weight: 500; text-overflow: ellipsis; }
+.voice-now svg { flex: none; width: 16px; height: 16px; fill: none; stroke: var(--muted); stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; transition: rotate 0.2s var(--ease); }
+.voice-now[aria-expanded='true'] svg { rotate: 180deg; }
+/* the list opens upwards: the panel sits at the bottom of the screen, so there is no room below it */
+.voice-list { position: absolute; left: 84px; right: 8px; bottom: 48px; z-index: 1; display: grid; gap: 4px; max-height: 264px; padding: 6px; border-radius: 12px; background: #2c2d30; box-shadow: inset 0 0 0 1px rgb(255 255 255 / 0.14), 0 16px 40px rgb(0 0 0 / 0.4); overflow-y: auto; scrollbar-width: none; overscroll-behavior: contain; animation: in 0.16s ease; }
+.voice-list button { display: flex; flex: none; align-items: center; justify-content: space-between; gap: 12px; height: 40px; padding: 0 10px; border-radius: 8px; background: none; color: rgb(255 255 255 / 0.72); font-weight: 500; text-align: left; transition: background-color 0.16s ease, color 0.16s ease; }
+.voice-list button span { overflow: hidden; text-overflow: ellipsis; }
+.voice-list button:hover { background: rgb(255 255 255 / 0.08); color: #fff; }
+.voice-list button[aria-selected='true'] { background: rgb(255 255 255 / 0.1); color: #fff; }
+.voice-list button[aria-selected='true']::after { content: ''; flex: none; width: 6px; height: 6px; border-radius: 50%; background: var(--accent); }
+.voice-list p { padding: 8px 10px; color: var(--muted); white-space: normal; }
+.voices label { display: grid; grid-template-columns: 64px 1fr; align-items: center; gap: 12px; padding: 0 8px; color: var(--muted); }
+.voices input[type='range'] { appearance: none; width: 100%; height: 20px; background: none; cursor: pointer; }
+.voices input[type='range']::-webkit-slider-runnable-track { height: 4px; border-radius: 2px; background: rgb(255 255 255 / 0.2); }
+.voices input[type='range']::-webkit-slider-thumb { appearance: none; width: 16px; height: 16px; margin-top: -6px; border-radius: 50%; background: #fff; }
+/* what is being said: one line at a time, white on black, with the speaker's name small above it */
+.caption { animation: in 0.4s ease; transition: bottom 0.32s var(--ease); position: absolute; left: 50%; bottom: 96px; translate: -50%; z-index: 3; display: grid; gap: 6px; justify-items: center; pointer-events: none; }
+.caption small { font: 500 12px/16px 'Stack Sans Text', sans-serif; color: rgb(255 255 255 / 0.85); text-shadow: 0 1px 3px rgb(0 0 0 / 0.7); }
+.caption p { max-width: calc(100vw - 48px); padding: 8px 18px; border-radius: 10px; background: rgb(0 0 0 / 0.78); color: #fff; font: 500 18px/28px 'Stack Sans Text', sans-serif; white-space: nowrap; }
+.caption p:empty { display: none; }
+.big .caption { bottom: 40px; }
 .next { flex: 1; }
 
 /* loading: a wire globe turning on plain dark grey, the same drawing as Free play */
@@ -325,7 +367,7 @@ h4 { margin: 12px 0 4px; padding: 14px 12px 0; border-top: 1px solid var(--line)
 .country.mid span { color: var(--mid); }
 .country.high span { color: var(--good); }
 /* one glass for every box: dark grey, see-through, a thin light edge */
-.bar, .say, .panel, .chat, .ask, .viewing, .tuck, .frame p, .dial, h2, .tools, .pick, .side, .edge, .play .submit {
+.bar, .say, .panel, .chat, .ask, .viewing, .tuck, .frame p, .dial, h2, .tools, .pick, .side, .edge, .voices, .play .submit {
   background: linear-gradient(180deg, rgb(44 45 48 / 0.86), rgb(28 29 31 / 0.9));
   -webkit-backdrop-filter: blur(40px) saturate(40%) brightness(0.5);
   backdrop-filter: blur(40px) saturate(40%) brightness(0.5);
